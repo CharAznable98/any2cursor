@@ -59,6 +59,33 @@ npm run work -- pack ../examples/miso release/works/Miso-Cursor.zip
 npm run work -- pack ../examples/pepper release/works/Pepper-Cursor.zip
 ```
 
+## 用 GitHub Actions 发布
+
+仅适用于完整仓库。首次使用时，将 `scripts/release/release.yml.example` 保存为 `.github/workflows/release.yml`，提交到主分支。GitHub 只读取后者。仓库需允许使用 GitHub Actions 和 GitHub 官方动作。发布任务使用本次运行的 `GITHUB_TOKEN`，无需配置个人令牌或签名密钥。请只给可信的提交打发布标签。
+
+从包含工作流的提交上推送一个新标签。首次预发布可用下面的命令。
+
+```sh
+git tag v1.0.0-preview.1
+git push origin v1.0.0-preview.1
+```
+
+- `v1.2.3` 发布正式版，`v1.2.3-preview.1`、`v1.2.3-rc.1` 等带后缀的标签发布预发布版。只响应新建标签。版本号取自标签，无需修改 package.json。三个数字各为 0 到 65535，不带前导零，不支持 `+build` 元数据。
+- 只读构建任务在 Ubuntu 上交叉编译 Windows 和 macOS 的 x64、ARM64 应用，打包琴音努努、味噌、胡椒和 `SHA256SUMS.txt`。只有发布任务申请 `contents: write`。Windows 包没有发布者签名，macOS 包使用临时签名，未经 Apple 公证。
+- 同名草稿会沿用已有标题和说明。新版本使用 `scripts/release/notes.md` 生成下载链接和签名提示。上传后再次核对标签指向和八个附件的大小、SHA-256，全部符合才公开。
+- 中途失败时，在 Actions 的原运行记录中选择 **Re-run failed jobs**。若构建产物已过期，选择 **Re-run all jobs**。重跑会复用草稿中校验相符的附件，替换同名的损坏或未完成附件。遇到额外附件、多个同名草稿或标签移动时会停止。已公开的版本会跳过，修订时请用新标签。
+
+### 本地检查发布包
+
+从完整仓库根目录执行。先按上文安装两份依赖和跨平台工具链。以下命令只在本机生成文件，不创建标签或发布版本。
+
+```sh
+node --test scripts/release/*.test.mjs
+node scripts/release/build.mjs v1.0.0-preview.1
+```
+
+只取 `desktop/release/publish/` 中的文件。需要在 Linux x86_64 上准备工具时，可运行 `bash scripts/release/toolchain.sh /tmp/any2cursor-tools`，目标目录需尚未存在。把 `ZIG`、`RCODESIGN`、`ELECTRON_ZIP_DIR` 分别指向该目录下的 `ziglang/zig`、`rcodesign` 和该目录本身。
+
 ## 验证
 
 - 在 `review/` 和 `desktop/` 分别运行 `npm test`。完整开发仓库还可以在 `review/` 运行 `python3 check_browser.py` 检查独立浏览器演示页。

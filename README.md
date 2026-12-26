@@ -6,18 +6,22 @@
 
 ## 下载
 
-第一次用需要**一个应用包和一个作品包**。两个系统可以共用同一份作品。
+**[下载应用和作品](https://github.com/CharAznable98/any2cursor/releases)**
 
-| 你的电脑 | 下载应用 |
+第一次使用，请在同一个版本下选**一个应用包和一个作品包**。Windows 和 Mac 可以共用作品。
+
+| 你的电脑 | 应用包 |
 | --- | --- |
-| Windows 10 / 11，Intel 或 AMD 处理器 | [Windows x64](https://github.com/CharAznable98/any2cursor/releases/download/v1.0.0-preview.1/Any2Cursor-Windows-x64.zip) |
-| Windows 10 / 11，ARM 处理器 | [Windows ARM64](https://github.com/CharAznable98/any2cursor/releases/download/v1.0.0-preview.1/Any2Cursor-Windows-arm64.zip) |
-| macOS 13 及以上，Apple 芯片 | [Mac 版 · Apple 芯片](https://github.com/CharAznable98/any2cursor/releases/download/v1.0.0-preview.1/Any2Cursor-macOS-arm64.zip) |
-| macOS 13 及以上，Intel 处理器 | [Mac 版 · Intel](https://github.com/CharAznable98/any2cursor/releases/download/v1.0.0-preview.1/Any2Cursor-macOS-x64.zip) |
+| Windows 10 / 11，Intel 或 AMD 处理器 | `Any2Cursor-Windows-x64.zip` |
+| Windows 10 / 11，ARM 处理器 | `Any2Cursor-Windows-arm64.zip` |
+| macOS 13 及以上，Apple 芯片 | `Any2Cursor-macOS-arm64.zip` |
+| macOS 13 及以上，Intel 处理器 | `Any2Cursor-macOS-x64.zip` |
 
-**选择一个作品**　[琴音努努](https://github.com/CharAznable98/any2cursor/releases/download/v1.0.0-preview.1/Kotone-Nunu-Cursor.zip) 会追着鼠标跑，追急了还会摔跤。喜欢小猫的话，可以试试会跟随的[味噌](https://github.com/CharAznable98/any2cursor/releases/download/v1.0.0-preview.1/Miso-Cursor.zip)或待在固定位置的[胡椒](https://github.com/CharAznable98/any2cursor/releases/download/v1.0.0-preview.1/Pepper-Cursor.zip)。
+- **琴音努努**（`Kotone-Nunu-Cursor.zip`）会追着鼠标跑，追急了还会摔跤。
+- **味噌**（`Miso-Cursor.zip`）会跟着鼠标走，按左键时会抬爪。
+- **胡椒**（`Pepper-Cursor.zip`）喜欢待在固定位置，试试让鼠标围着它转两圈。
 
-[当前预发布版](https://github.com/CharAznable98/any2cursor/releases/tag/v1.0.0-preview.1) 的 Windows 应用没有发布者签名，Mac 应用使用临时签名且未经 Apple 公证。SmartScreen 或 Gatekeeper 可能阻止启动。
+Windows 应用没有发布者签名，Mac 应用使用临时签名且未经 Apple 公证。SmartScreen 或 Gatekeeper 可能阻止启动。
 
 ## 让角色出现在桌面上
 

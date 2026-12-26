@@ -8,10 +8,12 @@ import {openPromise} from 'yauzl';
 import {extractFile,listPackage,getRawHeader} from '@electron/asar';
 import {getCurrentFuseWire,FuseState,FuseV1Options as fuse} from '@electron/fuses';
 import plist from 'plist';
-import {targets,root} from './targets.mjs';
+import {targets,root,appZip} from './targets.mjs';
+import {buildVersion} from './version.mjs';
 import {macIntegrity} from './integrity.mjs';
 
 process.chdir(root);
+const {version,platformVersion}=buildVersion(JSON.parse(await readFile('package.json')));
 const pageHash=(data,algorithm='sha256')=>createHash(algorithm).update(data).digest();
 async function hashFile(path){
   const hash=createHash('sha256');
@@ -81,6 +83,8 @@ async function verifyMac(app,arch){
   const plistData=plist.parse(await readFile(join(base,'Info.plist'),'utf8'));
   assert.equal(plistData.CFBundleIdentifier,'studio.any2cursor.desktop');
   assert.equal(plistData.CFBundleExecutable,'Any2Cursor');
+  assert.equal(plistData.CFBundleShortVersionString,platformVersion);
+  assert.equal(plistData.CFBundleVersion,platformVersion);
   assert.ok((await stat(join(base,'Resources',plistData.CFBundleIconFile))).size>0);
   const seals=plist.parse(await readFile(join(base,'_CodeSignature/CodeResources'),'utf8')).files2;
   for(const resource of ['Resources/A2CMouse.node','Resources/app.asar']){
@@ -108,6 +112,7 @@ async function verifyArchive(appDir,mac){
   }
   const metadata=JSON.parse(extractFile(path,'package.json'));
   assert.equal(metadata.main,'main.cjs');
+  assert.equal(metadata.version,version);
   assert.equal(metadata.license,'SEE LICENSE IN LICENSE');
   assert.deepEqual(extractFile(path,'LICENSE'),await readFile('../LICENSE'));
   assert.ok(!extractFile(path,'main.cjs').includes('x11-input.py'));
@@ -174,7 +179,7 @@ let common;
 for(const target of targets()){
   const [platform,arch]=target.split('-'),mac=platform==='darwin';
   const dir=resolve('out/bundles/Any2Cursor-'+target);
-  const file='Any2Cursor-'+(mac?'macOS':'Windows')+'-'+arch+'.zip';
+  const file=appZip(target);
   const archive=join('release',file);
   const binary=join(dir,'Any2Cursor'+(mac?'.app':'.exe'));
   console.log('Checking',file);

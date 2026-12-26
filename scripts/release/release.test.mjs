@@ -1,0 +1,171 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm,writeFile,readFile,symlink} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {releaseVersion} from '../../desktop/build/version.mjs';
+import {apps,works,checksums,describeArchives,verifyAssets,sums} from './assets.mjs';
+import {github,publish} from './publish.mjs';
+
+test('version tags use full SemVer in the app and numeric versions in native metadata',()=>{
+  assert.deepEqual(releaseVersion('v2.3.4-rc.1'),{
+    tag:'v2.3.4-rc.1',version:'2.3.4-rc.1',platformVersion:'2.3.4',prerelease:true
+  });
+  assert.equal(releaseVersion('v1.2.0').prerelease,false);
+  for(const bad of [undefined,'1.2.3','v1.2','v01.2.3','v65536.1.2','v1.2.3-','v1.2.3-x..1',
+    'v0.1.0-preview.01','v0.0.1+dev','v2.3.4/path','v1.2.3-$(echo)','v1.2.3\n']){
+    assert.throws(()=>releaseVersion(bad),/版本标签/);
+  }
+});
+
+const repo='example/any2cursor',commit='a'.repeat(40);
+const names=[...apps,...Object.keys(works),sums].sort();
+
+async function files(t){
+  const dir=await mkdtemp(join(tmpdir(),'a2c-release-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  for(const name of names)await writeFile(join(dir,name),'bytes of '+name);
+  await writeFile(join(dir,sums),checksums(await describeArchives(dir)));
+  return dir;
+}
+
+test('the staging directory must contain exactly the intended, unmodified files',async t=>{
+  const dir=await files(t);
+  assert.equal((await verifyAssets(dir)).length,8);
+  await writeFile(join(dir,'leftover.zip'),'old');
+  await assert.rejects(verifyAssets(dir),/多余文件/);
+  await rm(join(dir,'leftover.zip'));
+  await writeFile(join(dir,apps[1]),'changed');
+  await assert.rejects(verifyAssets(dir),/校验失败/);
+  await rm(join(dir,apps[1]));
+  await assert.rejects(verifyAssets(dir),/缺少附件/);
+  if(process.platform!=='win32'){
+    await symlink(apps[0],join(dir,apps[1]));
+    await assert.rejects(verifyAssets(dir),/需要非空文件/);
+  }
+});
+
+// Exercise the real HTTP request construction without using a network or credentials.
+async function fixture(t,{tag='v1.2.3',existing,annotated=false}={}){
+  const dir=await files(t);
+  const state={release:existing,writes:[],uploads:[],sha:commit};
+  const request=github(repo,'fixture');
+  state.run=()=>publish({repo,commit,dir,tag},request);
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    const {method,body}=options;
+    assert.equal(options.headers.Authorization,'Bearer fixture');
+    assert.equal(options.redirect,'error');
+    const file=body instanceof Blob;
+    const base='https://'+(file?'uploads':'api')+'.github.com/repos/'+repo;
+    assert.ok(url.startsWith(base+'/'));
+    const path=url.slice(base.length);
+    const payload=body&&!file?JSON.parse(body):null;
+    if(method!=='GET')state.writes.push(method+' '+path);
+    const object={type:'commit',sha:state.sha};
+    if(path==='/git/ref/tags/'+tag)return Response.json({object:annotated?{type:'tag',sha:'xyz'}:object});
+    if(path==='/git/tags/xyz')return Response.json({object});
+    if(path==='/releases?per_page=100&page=1')return Response.json(Array(100).fill({tag_name:'v0.0.1'}));
+    if(path==='/releases?per_page=100&page=2')return Response.json(existing?[existing]:[]);
+    if(path==='/releases'&&method==='POST'){
+      assert.equal(payload.draft,true);
+      state.release={id:42,assets:[],...payload};
+      return Response.json(state.release);
+    }
+    const release=state.release;
+    if(path==='/releases/42'&&method==='GET')return Response.json(release);
+    if(file&&path.startsWith('/releases/42/assets?name=')&&method==='POST'){
+      const name=new URL(url).searchParams.get('name');
+      assert.equal(release.draft,true);
+      assert.ok(!release.assets.some(a=>a.name===name));
+      if(state.fail===name)return new Response('try again',{status:502});
+      const bytes=Buffer.from(await body.arrayBuffer());
+      assert.deepEqual(bytes,await readFile(join(dir,name)));
+      const digest='sha256:'+createHash('sha256').update(bytes).digest('hex');
+      const asset={id:100+state.uploads.length,name,digest,size:bytes.length,state:'uploaded'};
+      release.assets.push(asset);
+      state.uploads.push(name);
+      if(state.uploads.length===8)state.onLastUpload?.(release);
+      return Response.json(asset);
+    }
+    if(path.startsWith('/releases/assets/')&&method==='DELETE'){
+      release.assets=release.assets.filter(a=>path!=='/releases/assets/'+a.id);
+      return new Response(null,{status:204});
+    }
+    if(path==='/releases/42'&&method==='PATCH'){
+      assert.deepEqual(release.assets.map(a=>a.name).sort(),names);
+      return Response.json(Object.assign(release,payload));
+    }
+    assert.fail('Unexpected request '+method+' '+path);
+  });
+  return state;
+}
+
+test('stable tags start as drafts and publish only after all eight uploads',async t=>{
+  const state=await fixture(t);
+  const release=await state.run();
+  assert.equal(release.draft,false);
+  assert.equal(release.prerelease,false);
+  assert.equal(release.target_commitish,commit);
+  assert.equal(release.name,'Any2Cursor 1.2.3');
+  assert.match(release.body,/签名提示/);
+  assert.doesNotMatch(release.body,/测试|{{/);
+  for(const name of names)assert.ok(release.body.includes(repo+'/releases/download/v1.2.3/'+name));
+  assert.equal(state.writes.at(-1),'PATCH /releases/42');
+});
+
+const tag='v1.0.0-preview.1';
+function draft(){
+  return {tag_name:tag,id:42,draft:true,target_commitish:'old',name:'标题',body:'自定义说明',assets:[]};
+}
+
+test('annotated preview tags reuse a hand-written draft and resume interrupted uploads',async t=>{
+  const existing=draft();
+  existing.assets.push({id:1,name:apps[0],state:'starter'});
+  const state=await fixture(t,{tag,existing,annotated:true});
+  state.fail='Miso-Cursor.zip';
+  await assert.rejects(state.run(),/HTTP 502/);
+  assert.equal(existing.draft,true);
+  assert.ok(existing.assets.length>0);
+  state.fail=undefined;
+  const release=await state.run();
+  assert.equal(release.prerelease,true);
+  assert.equal(release.make_latest,'false');
+  assert.equal(release.name,'标题');
+  assert.equal(release.body,'自定义说明');
+  assert.equal(release.target_commitish,commit);
+  assert.deepEqual(state.uploads.sort(),names);
+  assert.equal(state.writes.filter(w=>w.startsWith('DELETE')).length,1);
+  state.writes=[];
+  await state.run();
+  assert.deepEqual(state.writes,[]);
+});
+
+test('preserve draft text edited while uploading',async t=>{
+  const state=await fixture(t,{tag,existing:draft()});
+  state.onLastUpload=release=>{release.body='更新的发布说明';};
+  assert.equal((await state.run()).body,'更新的发布说明');
+});
+
+test('do not overwrite unknown draft assets or upload against a moved tag',async t=>{
+  const existing=draft();
+  existing.assets.push({id:1,name:'creator.zip'});
+  const state=await fixture(t,{tag,existing});
+  await assert.rejects(state.run(),/未知或重复附件/);
+  state.sha='moved';
+  await assert.rejects(state.run(),/标签与打包提交不符/);
+  assert.deepEqual(state.writes,[]);
+});
+
+for(const problem of ['moved','damaged','published']){
+  test('stop before publishing if remote state changed: '+problem,async t=>{
+    const state=await fixture(t);
+    state.onLastUpload=release=>{
+      if(problem==='moved')state.sha='moved';
+      if(problem==='damaged')release.assets[0].digest='broken';
+      if(problem==='published')release.draft=false;
+    };
+    await assert.rejects(state.run(),/标签与打包提交不符|远端附件校验失败|草稿已发布/);
+    assert.ok(!state.writes.some(w=>w.startsWith('PATCH')));
+  });
+}

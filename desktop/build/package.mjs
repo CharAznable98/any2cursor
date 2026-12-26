@@ -1,4 +1,5 @@
 import {packager} from '@electron/packager';
+import {createPackage} from '@electron/asar';
 import {flipFuses,FuseVersion,FuseV1Options as fuse} from '@electron/fuses';
 import {createReadStream,createWriteStream} from 'node:fs';
 import {readFile,readdir,lstat,readlink,writeFile,mkdir,rm,copyFile} from 'node:fs/promises';
@@ -6,11 +7,13 @@ import {pipeline} from 'node:stream/promises';
 import {createHash} from 'node:crypto';
 import {basename,join,resolve} from 'node:path';
 import {ZipFile} from 'yazl';
-import {targets,root,run,nativeFile} from './targets.mjs';
+import {targets,root,run,nativeFile,appZip} from './targets.mjs';
+import {buildVersion} from './version.mjs';
 import {macIntegrity} from './integrity.mjs';
 
 process.chdir(root);
 const pkg=JSON.parse(await readFile('package.json'));
+const {platformVersion}=buildVersion(pkg);
 const list=targets(),name=pkg.productName;
 const out=resolve('out/bundles');
 const destination=resolve('release');
@@ -51,16 +54,20 @@ function sign(bundle){
 }
 run(process.execPath,['build/web.mjs']);
 run(process.execPath,['build/native.mjs',...list]);
+// Packager otherwise rewrites package.json to the numeric native version,
+// discarding the prerelease suffix. All platforms use this same sealed ASAR.
+const prebuiltAsar=resolve('out/app.asar');
+await createPackage(resolve('out/app'),prebuiltAsar);
 const sums=[];
 for(const target of list){
   const [platform,arch]=target.split('-'),mac=platform==='darwin';
-  const filename='Any2Cursor-'+(mac?'macOS':'Windows')+'-'+arch+'.zip';
+  const filename=appZip(target);
   console.log('Packaging',filename);
   const [dir]=await packager({
     dir:resolve('out/app'),name,executableName:name,arch,platform,out,overwrite:true,
     electronVersion:pkg.devDependencies.electron,electronZipDir:process.env.ELECTRON_ZIP_DIR,
     appBundleId:'studio.any2cursor.desktop',appCategoryType:'public.app-category.utilities',
-    appVersion:pkg.version,buildVersion:pkg.version,prune:false,asar:true,
+    appVersion:platformVersion,buildVersion:platformVersion,prebuiltAsar,asar:false,
     asarIntegrityDigest:process.platform==='darwin',
     extraResource:resolve(nativeFile(target)),icon:resolve(mac?'out/icon.icns':'out/icon.ico'),
     win32metadata:{CompanyName:name,FileDescription:name,ProductName:name},
