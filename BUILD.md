@@ -61,16 +61,16 @@ npm run work -- pack ../examples/pepper release/works/Pepper-Cursor.zip
 
 ## 用 GitHub Actions 发布
 
-仅适用于完整仓库。首次使用时，将 `scripts/release/release.yml.example` 保存为 `.github/workflows/release.yml`，提交到主分支。GitHub 只读取后者。仓库需允许使用 GitHub Actions 和 GitHub 官方动作。发布任务使用本次运行的 `GITHUB_TOKEN`，无需配置个人令牌或签名密钥。请只给可信的提交打发布标签。
-
-从包含工作流的提交上推送一个新标签。首次预发布可用下面的命令。
+在完整仓库中运行下方命令，或打开 **Actions → Release Any2Cursor → Run workflow**，选择 `main` 并填写版本标签。请先确认默认分支上的提交是要发布的版本。
 
 ```sh
-git tag v1.0.0-preview.1
-git push origin v1.0.0-preview.1
+gh workflow run release.yml -f tag=v1.0.0-preview.1
 ```
 
-- `v1.2.3` 发布正式版，`v1.2.3-preview.1`、`v1.2.3-rc.1` 等带后缀的标签发布预发布版。只响应新建标签。版本号取自标签，无需修改 package.json。三个数字各为 0 到 65535，不带前导零，不支持 `+build` 元数据。
+只有手动发起才会发布。应用和作品全部构建并校验通过后，发布任务才会为本次构建的提交创建缺失的标签。已有标签不会移动。如果已经推送了标签，可以直接运行 `gh workflow run release.yml --ref v1.0.0-preview.1`，用该标签对应的源码发布。
+
+- `v1.2.3` 发布正式版，`v1.2.3-preview.1`、`v1.2.3-rc.1` 等带后缀的标签发布预发布版。版本号取自标签，无需修改 package.json。三个数字各为 0 到 65535，不带前导零，不支持 `+build` 元数据。
+- 仓库需允许 GitHub Actions 和 GitHub 官方动作。工作流使用本次运行的 `GITHUB_TOKEN`，无需配置个人令牌或签名密钥。
 - 只读构建任务在 Ubuntu 上交叉编译 Windows 和 macOS 的 x64、ARM64 应用，打包琴音努努、味噌、胡椒和 `SHA256SUMS.txt`。只有发布任务申请 `contents: write`。Windows 包没有发布者签名，macOS 包使用临时签名，未经 Apple 公证。
 - 同名草稿会沿用已有标题和说明。新版本使用 `scripts/release/notes.md` 生成下载链接和签名提示。上传后再次核对标签指向和八个附件的大小、SHA-256，全部符合才公开。
 - 中途失败时，在 Actions 的原运行记录中选择 **Re-run failed jobs**。若构建产物已过期，选择 **Re-run all jobs**。重跑会复用草稿中校验相符的附件，替换同名的损坏或未完成附件。遇到额外附件、多个同名草稿或标签移动时会停止。已公开的版本会跳过，修订时请用新标签。

@@ -51,15 +51,22 @@ function matches(asset,expected){
   return asset?.state==='uploaded'&&asset.size===expected.size&&asset.digest===expected.digest;
 }
 
-export async function publish({repo,tag,commit,dir=staging},request){
+export async function publish({repo,tag,commit,dir=staging,createTag=false},request){
   const {version,prerelease}=releaseVersion(tag);
   const assets=await verifyAssets(dir);
-  await checkTag(request,tag,commit);
   const existing=await findRelease(request,tag);
   if(existing&&!existing.draft){
     console.log(tag,'已发布，跳过');
     return existing;
   }
+  // Only an explicit release from the default branch may create a tag.
+  // Never move an existing tag, even if another maintainer wins the race.
+  if(createTag){
+    const ref='refs/tags/'+tag;
+    const refs=await request('GET','/git/matching-refs/tags/'+tag);
+    if(!refs.some(item=>item.ref===ref))await request('POST','/git/refs',{ref,sha:commit});
+  }
+  await checkTag(request,tag,commit);
   const template=await readFile(new URL('notes.md',import.meta.url),'utf8');
   const fields={
     tag_name:tag,target_commitish:commit,prerelease,
@@ -97,9 +104,11 @@ export async function publish({repo,tag,commit,dir=staging},request){
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)){
-  const {GITHUB_REPOSITORY:repo,GITHUB_TOKEN:token,GITHUB_REF_NAME:tag,GITHUB_REF_TYPE:type}=process.env;
-  assert.equal(type,'tag','只能发布已推送的标签');
+  const {GITHUB_REPOSITORY:repo,GITHUB_TOKEN:token,GITHUB_REF:ref,GITHUB_EVENT_NAME:event,
+    DEFAULT_BRANCH:branch,RELEASE_TAG:tag}=process.env;
+  const createTag=event==='workflow_dispatch'&&Boolean(branch)&&ref==='refs/heads/'+branch;
+  assert.ok(createTag||ref==='refs/tags/'+tag,'只能从默认分支或对应标签发布');
   const commit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
-  const result=await publish({repo,tag,commit},github(repo,token));
+  const result=await publish({repo,tag,commit,createTag},github(repo,token));
   console.log(result.html_url);
 }

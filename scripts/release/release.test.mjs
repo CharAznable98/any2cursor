@@ -51,7 +51,7 @@ async function fixture(t,{tag='v1.2.3',existing,annotated=false}={}){
   const dir=await files(t);
   const state={release:existing,writes:[],uploads:[],sha:commit};
   const request=github(repo,'fixture');
-  state.run=()=>publish({repo,commit,dir,tag},request);
+  state.run=(createTag=false)=>publish({repo,commit,dir,tag,createTag},request);
   t.mock.method(globalThis,'fetch',async (url,options)=>{
     const {method,body}=options;
     assert.equal(options.headers.Authorization,'Bearer fixture');
@@ -63,6 +63,16 @@ async function fixture(t,{tag='v1.2.3',existing,annotated=false}={}){
     const payload=body&&!file?JSON.parse(body):null;
     if(method!=='GET')state.writes.push(method+' '+path);
     const object={type:'commit',sha:state.sha};
+    if(path==='/git/matching-refs/tags/'+tag){
+      const ref='refs/tags/'+tag;
+      return Response.json([{ref:ref+'-other'},...(state.sha?[{ref,object}]:[])]);
+    }
+    if(path==='/git/refs'&&method==='POST'){
+      assert.deepEqual(payload,{ref:'refs/tags/'+tag,sha:commit});
+      assert.ok(!state.sha);
+      state.sha=payload.sha;
+      return Response.json(payload,{status:201});
+    }
     if(path==='/git/ref/tags/'+tag)return Response.json({object:annotated?{type:'tag',sha:'xyz'}:object});
     if(path==='/git/tags/xyz')return Response.json({object});
     if(path==='/releases?per_page=100&page=1')return Response.json(Array(100).fill({tag_name:'v0.0.1'}));
@@ -118,6 +128,30 @@ const tag='v1.0.0-preview.1';
 function draft(){
   return {tag_name:tag,id:42,draft:true,target_commitish:'old',name:'标题',body:'自定义说明',assets:[]};
 }
+
+test('a manual release creates a missing tag at the build commit only once',async t=>{
+  const existing=draft();
+  const state=await fixture(t,{tag,existing});
+  state.sha=null;
+  state.fail=apps[0];
+  await assert.rejects(state.run(true),/HTTP 502/);
+  assert.equal(state.writes[0],'POST /git/refs');
+  assert.equal(state.sha,commit);
+  state.fail=undefined;
+  assert.equal((await state.run(true)).prerelease,true);
+  assert.equal(state.writes.filter(w=>w==='POST /git/refs').length,1);
+});
+
+test('never move a tag or recreate one for an already published release',async t=>{
+  const existing=draft();
+  const state=await fixture(t,{tag,existing});
+  state.sha='other-commit';
+  await assert.rejects(state.run(true),/标签与打包提交不符/);
+  existing.draft=false;
+  state.sha=null;
+  await state.run(true);
+  assert.deepEqual(state.writes,[]);
+});
 
 test('annotated preview tags reuse a hand-written draft and resume interrupted uploads',async t=>{
   const existing=draft();
