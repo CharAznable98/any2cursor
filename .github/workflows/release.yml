@@ -1,23 +1,15 @@
 name: Release Any2Cursor
-run-name: Release ${{ inputs.tag || github.ref_name }}
+run-name: Release Any2Cursor from ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Version to release from main (e.g. v1.2.3 or v1.2.3-preview.1). Leave blank only when running from an existing tag.'
-        type: string
-        required: false
-
-env:
-  RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  group: any2cursor-release
+  queue: max
 
 jobs:
   build:
@@ -26,24 +18,29 @@ jobs:
     outputs:
       artifact-id: ${{ steps.assets.outputs.artifact-id }}
       commit: ${{ steps.source.outputs.commit }}
+      version: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: source
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Check version tag
+      - name: Resolve version from Git tags
+        id: version
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" && "$GITHUB_REF" != "refs/tags/$RELEASE_TAG" ]]; then
+          version=$(node scripts/release/next-version.mjs)
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" && "$GITHUB_REF" != "refs/tags/$version" ]]; then
             echo "::error::Choose the default branch or the matching version tag."
             exit 1
           fi
-          node --input-type=module -e "import {releaseVersion} from './desktop/build/version.mjs'; releaseVersion(process.env.RELEASE_TAG)"
+          echo "tag=$version" >> "$GITHUB_OUTPUT"
+          echo "Any2Cursor $version" >> "$GITHUB_STEP_SUMMARY"
       - name: Check application and release tools
         run: |
           npm ci --ignore-scripts --no-audit --prefix review
@@ -55,6 +52,7 @@ jobs:
         run: bash scripts/release/toolchain.sh "$RUNNER_TEMP/any2cursor"
       - name: Build and verify the four apps and three works
         env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
           ZIG: ${{ runner.temp }}/any2cursor/ziglang/zig
           RCODESIGN: ${{ runner.temp }}/any2cursor/rcodesign
           ELECTRON_ZIP_DIR: ${{ runner.temp }}/any2cursor
@@ -91,6 +89,7 @@ jobs:
           path: desktop/release/publish/
       - name: Publish the verified draft
         env:
+          RELEASE_TAG: ${{ needs.build.outputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: node scripts/release/publish.mjs

@@ -61,15 +61,15 @@ npm run work -- pack ../examples/pepper release/works/Pepper-Cursor.zip
 
 ## 用 GitHub Actions 发布
 
-在完整仓库中运行下方命令，或打开 **Actions → Release Any2Cursor → Run workflow**，选择 `main` 并填写版本标签。请先确认默认分支上的提交是要发布的版本。
+PR 合入 `main` 后，维护者在 **Actions → Release Any2Cursor → Run workflow** 中选择 `main`，或在完整仓库中执行以下命令。
 
 ```sh
-gh workflow run release.yml -f tag=v1.0.0-preview.1
+gh workflow run release.yml
 ```
 
-只有手动发起才会发布。应用和作品全部构建并校验通过后，发布任务才会为本次构建的提交创建缺失的标签。已有标签不会移动。如果已经推送了标签，可以直接运行 `gh workflow run release.yml --ref v1.0.0-preview.1`，用该标签对应的源码发布。
-
-- `v1.2.3` 发布正式版，`v1.2.3-preview.1`、`v1.2.3-rc.1` 等带后缀的标签发布预发布版。版本号取自标签，无需修改 package.json。三个数字各为 0 到 65535，不带前导零，不支持 `+build` 元数据。
+- 工作流从完整 Git 历史中查找三段纯数字版本。首次为 `1.0.0`，此后取最高版本并递增末位，无需填写版本、修改 package.json 或预先创建 Git 标签。旧预览版不参与编号。
+- 发布任务串行排队，使用本次运行对应的提交。重新运行时优先使用该提交已有的版本，若提交没有版本且不包含最新正式版，则停止发布，避免旧代码成为最新版。
+- 四个应用包和三个作品包通过校验后，发布任务才会为本次提交创建缺失的 Git 标签。已有标签不会移动。
 - 仓库需允许 GitHub Actions 和 GitHub 官方动作。工作流使用本次运行的 `GITHUB_TOKEN`，无需配置个人令牌或签名密钥。
 - 只读构建任务在 Ubuntu 上交叉编译 Windows 和 macOS 的 x64、ARM64 应用，打包琴音努努、味噌、胡椒和 `SHA256SUMS.txt`。只有发布任务申请 `contents: write`。Windows 包没有发布者签名，macOS 包使用临时签名，未经 Apple 公证。
 - 同名草稿会沿用已有标题和说明。新版本使用 `scripts/release/notes.md` 生成下载链接和签名提示。上传后再次核对标签指向和八个附件的大小、SHA-256，全部符合才公开。
@@ -81,7 +81,7 @@ gh workflow run release.yml -f tag=v1.0.0-preview.1
 
 ```sh
 node --test scripts/release/*.test.mjs
-node scripts/release/build.mjs v1.0.0-preview.1
+node scripts/release/build.mjs 1.0.0
 ```
 
 只取 `desktop/release/publish/` 中的文件。需要在 Linux x86_64 上准备工具时，可运行 `bash scripts/release/toolchain.sh /tmp/any2cursor-tools`，目标目录需尚未存在。把 `ZIG`、`RCODESIGN`、`ELECTRON_ZIP_DIR` 分别指向该目录下的 `ziglang/zig`、`rcodesign` 和该目录本身。

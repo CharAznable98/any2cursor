@@ -13,7 +13,7 @@ import {macIntegrity} from './integrity.mjs';
 
 process.chdir(root);
 const pkg=JSON.parse(await readFile('package.json'));
-const {platformVersion}=buildVersion(pkg);
+const version=buildVersion(pkg);
 const list=targets(),name=pkg.productName;
 const out=resolve('out/bundles');
 const destination=resolve('release');
@@ -54,8 +54,7 @@ function sign(bundle){
 }
 run(process.execPath,['build/web.mjs']);
 run(process.execPath,['build/native.mjs',...list]);
-// Packager otherwise rewrites package.json to the numeric native version,
-// discarding the prerelease suffix. All platforms use this same sealed ASAR.
+// All platforms use the same sealed ASAR.
 const prebuiltAsar=resolve('out/app.asar');
 await createPackage(resolve('out/app'),prebuiltAsar);
 const sums=[];
@@ -67,7 +66,7 @@ for(const target of list){
     dir:resolve('out/app'),name,executableName:name,arch,platform,out,overwrite:true,
     electronVersion:pkg.devDependencies.electron,electronZipDir:process.env.ELECTRON_ZIP_DIR,
     appBundleId:'studio.any2cursor.desktop',appCategoryType:'public.app-category.utilities',
-    appVersion:platformVersion,buildVersion:platformVersion,prebuiltAsar,asar:false,
+    appVersion:version,buildVersion:version,prebuiltAsar,asar:false,
     asarIntegrityDigest:process.platform==='darwin',
     extraResource:resolve(nativeFile(target)),icon:resolve(mac?'out/icon.icns':'out/icon.ico'),
     win32metadata:{CompanyName:name,FileDescription:name,ProductName:name},

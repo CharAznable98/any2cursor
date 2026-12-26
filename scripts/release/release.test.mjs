@@ -3,20 +3,53 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,writeFile,readFile,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {nextVersion} from './next-version.mjs';
 import {createHash} from 'node:crypto';
 import {releaseVersion} from '../../desktop/build/version.mjs';
 import {apps,works,checksums,describeArchives,verifyAssets,sums} from './assets.mjs';
 import {github,publish} from './publish.mjs';
 
-test('version tags use full SemVer in the app and numeric versions in native metadata',()=>{
-  assert.deepEqual(releaseVersion('v2.3.4-rc.1'),{
-    tag:'v2.3.4-rc.1',version:'2.3.4-rc.1',platformVersion:'2.3.4',prerelease:true
-  });
-  assert.equal(releaseVersion('v1.2.0').prerelease,false);
-  for(const bad of [undefined,'1.2.3','v1.2','v01.2.3','v65536.1.2','v1.2.3-','v1.2.3-x..1',
-    'v0.1.0-preview.01','v0.0.1+dev','v2.3.4/path','v1.2.3-$(echo)','v1.2.3\n']){
-    assert.throws(()=>releaseVersion(bad),/版本标签/);
+test('application versions and release tags are identical plain numeric triples',()=>{
+  assert.equal(releaseVersion('1.0.0'),'1.0.0');
+  assert.equal(releaseVersion('2.3.65535'),'2.3.65535');
+  for(const bad of [undefined,'v1.2.3','1.2','01.2.3','65536.1.2','1.2.3-','1.2.3-preview.1',
+    '1.2.3+dev','1.2.3/path','1.2.3-$(echo)','1.2.3\n']){
+    assert.throws(()=>releaseVersion(bad),/版本号/);
   }
+});
+
+test('Git history starts at 1.0.0, increments numerically, and pins retries to the same version',async t=>{
+  const cwd=await mkdtemp(join(tmpdir(),'a2c-tags-'));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',['-c','user.name=Fixture','-c','user.email=test@example.com',
+    '-c','commit.gpgSign=false','-c','tag.gpgSign=false',...args],{cwd,stdio:'pipe'});
+  let change=0;
+  const advance=()=>git('commit','--allow-empty','-m','Merged change '+(++change));
+  git('init','-b','main');
+  advance();
+  git('tag','v1.0.0-preview.1');
+  git('tag','0.9.0');
+  git('tag','other');
+  assert.equal(nextVersion(cwd),'1.0.0');
+  git('tag','1.0.0');
+  assert.equal(nextVersion(cwd),'1.0.0');
+  advance();
+  assert.equal(nextVersion(cwd),'1.0.1');
+  git('tag','-a','1.0.1','-m','annotated');
+  assert.equal(nextVersion(cwd),'1.0.1');
+  advance();
+  assert.equal(nextVersion(cwd),'1.0.2');
+  git('tag','1.0.9');
+  advance();
+  assert.equal(nextVersion(cwd),'1.0.10');
+  git('tag','1.0.10');
+  advance();
+  assert.equal(nextVersion(cwd),'1.0.11');
+  git('switch','--detach','1.0.0');
+  assert.equal(nextVersion(cwd),'1.0.0');
+  advance();
+  assert.throws(()=>nextVersion(cwd),/不包含最新版本/);
 });
 
 const repo='example/any2cursor',commit='a'.repeat(40);
@@ -47,7 +80,7 @@ test('the staging directory must contain exactly the intended, unmodified files'
 });
 
 // Exercise the real HTTP request construction without using a network or credentials.
-async function fixture(t,{tag='v1.2.3',existing,annotated=false}={}){
+async function fixture(t,{tag='1.2.3',existing,annotated=false}={}){
   const dir=await files(t);
   const state={release:existing,writes:[],uploads:[],sha:commit};
   const request=github(repo,'fixture');
@@ -120,11 +153,11 @@ test('stable tags start as drafts and publish only after all eight uploads',asyn
   assert.equal(release.name,'Any2Cursor 1.2.3');
   assert.match(release.body,/签名提示/);
   assert.doesNotMatch(release.body,/测试|{{/);
-  for(const name of names)assert.ok(release.body.includes(repo+'/releases/download/v1.2.3/'+name));
+  for(const name of names)assert.ok(release.body.includes(repo+'/releases/download/1.2.3/'+name));
   assert.equal(state.writes.at(-1),'PATCH /releases/42');
 });
 
-const tag='v1.0.0-preview.1';
+const tag='1.0.0';
 function draft(){
   return {tag_name:tag,id:42,draft:true,target_commitish:'old',name:'标题',body:'自定义说明',assets:[]};
 }
@@ -138,7 +171,7 @@ test('a manual release creates a missing tag at the build commit only once',asyn
   assert.equal(state.writes[0],'POST /git/refs');
   assert.equal(state.sha,commit);
   state.fail=undefined;
-  assert.equal((await state.run(true)).prerelease,true);
+  assert.equal((await state.run(true)).prerelease,false);
   assert.equal(state.writes.filter(w=>w==='POST /git/refs').length,1);
 });
 
@@ -153,7 +186,7 @@ test('never move a tag or recreate one for an already published release',async t
   assert.deepEqual(state.writes,[]);
 });
 
-test('annotated preview tags reuse a hand-written draft and resume interrupted uploads',async t=>{
+test('annotated tags reuse a hand-written draft and resume interrupted uploads',async t=>{
   const existing=draft();
   existing.assets.push({id:1,name:apps[0],state:'starter'});
   const state=await fixture(t,{tag,existing,annotated:true});
@@ -163,8 +196,8 @@ test('annotated preview tags reuse a hand-written draft and resume interrupted u
   assert.ok(existing.assets.length>0);
   state.fail=undefined;
   const release=await state.run();
-  assert.equal(release.prerelease,true);
-  assert.equal(release.make_latest,'false');
+  assert.equal(release.prerelease,false);
+  assert.equal(release.make_latest,'legacy');
   assert.equal(release.name,'标题');
   assert.equal(release.body,'自定义说明');
   assert.equal(release.target_commitish,commit);

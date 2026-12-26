@@ -6,20 +6,20 @@
 
 ## 下载
 
-**[下载应用和作品](https://github.com/CharAznable98/any2cursor/releases)**
+**[下载最新正式版](https://github.com/CharAznable98/any2cursor/releases/latest)** · [历史版本](https://github.com/CharAznable98/any2cursor/releases)
 
 第一次使用，请在同一个版本下选**一个应用包和一个作品包**。Windows 和 Mac 可以共用作品。
 
 | 你的电脑 | 应用包 |
 | --- | --- |
-| Windows 10 / 11，Intel 或 AMD 处理器 | `Any2Cursor-Windows-x64.zip` |
-| Windows 10 / 11，ARM 处理器 | `Any2Cursor-Windows-arm64.zip` |
-| macOS 13 及以上，Apple 芯片 | `Any2Cursor-macOS-arm64.zip` |
-| macOS 13 及以上，Intel 处理器 | `Any2Cursor-macOS-x64.zip` |
+| Windows 10 / 11，Intel 或 AMD 处理器 | [Windows x64](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-Windows-x64.zip) |
+| Windows 10 / 11，ARM 处理器 | [Windows ARM64](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-Windows-arm64.zip) |
+| macOS 13 及以上，Apple 芯片 | [Mac · Apple 芯片](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-macOS-arm64.zip) |
+| macOS 13 及以上，Intel 处理器 | [Mac · Intel](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-macOS-x64.zip) |
 
-- **琴音努努**（`Kotone-Nunu-Cursor.zip`）会追着鼠标跑，追急了还会摔跤。
-- **味噌**（`Miso-Cursor.zip`）会跟着鼠标走，按左键时会抬爪。
-- **胡椒**（`Pepper-Cursor.zip`）喜欢待在固定位置，试试让鼠标围着它转两圈。
+- **[琴音努努](https://github.com/CharAznable98/any2cursor/releases/latest/download/Kotone-Nunu-Cursor.zip)**会追着鼠标跑，追急了还会摔跤。
+- **[味噌](https://github.com/CharAznable98/any2cursor/releases/latest/download/Miso-Cursor.zip)**会跟着鼠标走，按左键时会抬爪。
+- **[胡椒](https://github.com/CharAznable98/any2cursor/releases/latest/download/Pepper-Cursor.zip)**喜欢待在固定位置，试试让鼠标围着它转两圈。
 
 Windows 应用没有发布者签名，Mac 应用使用临时签名且未经 Apple 公证。SmartScreen 或 Gatekeeper 可能阻止启动。
 
@@ -53,6 +53,12 @@ Windows 应用没有发布者签名，Mac 应用使用临时签名且未经 Appl
 想用自己的角色，点「导入作品」选择带动画的 `.glb` 文件。在「编辑互动」里为待机和鼠标操作选好动画，点「应用到桌面」。想分享给朋友，点「导出作品」就能得到一个可直接导入的 ZIP。
 
 [使用指南](desktop/README.md) · [制作作品](docs/03-packages.md) · [自定义互动](docs/06-rules.md)
+
+## 发版规范
+
+- 正式版从 `1.0.0` 开始，之后依次为 `1.0.1`、`1.0.2`。应用版本号和 Git 标签完全一致，只用三段数字。
+- 以合入 `main` 的 PR 为发版单位。合并后，维护者在 [GitHub Actions](https://github.com/CharAznable98/any2cursor/actions/workflows/release.yml) 启动发布，系统按已有版本递增末位，无需手动打标签。
+- 同一提交重跑沿用原版本，已发布的文件不会被覆盖。每版单独保留，下载区的链接始终指向最新正式版。
 
 ## 许可
 
