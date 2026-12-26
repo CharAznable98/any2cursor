@@ -1,0 +1,196 @@
+/** Any2Cursor public work format, engine entry points and native host contracts. */
+export type Point = Readonly<{ x: number; y: number }>
+export type Position =
+  | { mode: 'attach' }
+  | { mode: 'follow'; speed: number; distance: number }
+  | { mode: 'fixed'; x: number; y: number }
+
+export type Button = 'left' | 'right' | 'middle'
+export type ButtonEdge = `${Button}${'Down' | 'Up'}`
+export type Loop = 'idle' | 'move' | 'inactive' | 'drag'
+export type Trigger =
+  | ButtonEdge | 'stop' | 'wake' | 'wheel' | 'wheelUp' | 'wheelDown'
+  | 'fastOrbit' | 'leftClick' | 'leftDoubleClick' | 'leftLongPress' | 'dragStart' | 'dragEnd'
+export type EventName = Loop | Trigger
+export type Signal = EventName | 'motion' | 'scroll' | 'chasing' | 'freeChase'
+export type Mappings = { idle: string } & Partial<Record<Exclude<EventName, 'idle'>, string>>
+export type Metric =
+  | 'speed' | 'acceleration' | 'direction' | 'distance' | 'radiusRatio'
+  | 'offsetX' | 'offsetY' | 'x' | 'y' | 'dx' | 'dy' | 'velocityX' | 'velocityY'
+  | 'idleMs' | 'stillMs' | 'movingMs' | 'chasingMs' | 'leftMs' | 'rightMs'
+  | 'middleMs' | 'stateMs' | 'orbitDegrees' | 'wheelY'
+
+export type Orbit = {
+  degrees?: number
+  withinMs?: number
+  minRadius?: number
+  maxRadius?: number
+  unit?: 'radius' | 'dip'
+  direction?: 'either' | 'cw' | 'ccw'
+  consistency?: number
+  maxGapMs?: number
+  rearmMs?: number
+}
+export type Recognition = {
+  stopAfterMs?: number
+  chaseGapMs?: number
+  inactiveAfterMs?: number
+  doubleClickMs?: number
+  longPressMs?: number
+  dragDistance?: number
+  wheelGapMs?: number
+  orbit?: Orbit
+  orbitCooldownMs?: number
+}
+/** Reference square from top left (0,0) to bottom right (1,1).
+ * x/y denote the centre, width/height the full extent of the shape. */
+export type Region = Readonly<{shape: 'rect' | 'ellipse'; x: number; y: number; width: number; height: number}>
+export type Condition =
+  | { region: Region }
+  | { event: Signal }
+  | { metric: Metric; op: '>=' | '>' | '<=' | '<' | '==' | '!='; value: number }
+  | { pressed: Button }
+  | { state: string }
+  | { all: [Condition, ...Condition[]] }
+  | { any: [Condition, ...Condition[]] }
+  | { not: Condition }
+  | { hold: { ms: number; when: Condition } }
+  | { count: { times: number; withinMs: number; when: Condition } }
+  | { sequence: { withinMs: number; steps: [Condition, Condition, ...Condition[]] } }
+  | { orbit: Orbit }
+  | { script: string }
+
+export type Rule = {
+  id: string
+  enabled?: boolean
+  when: Condition
+  priority?: number
+  cooldownMs?: number
+} & (
+  | { clip: string; play?: 'once' | 'loop'; setState?: string; facing?: 'pointer' | 'heading' | 'mirror'; holdPosition?: boolean }
+  | { clip?: never; play?: 'once'; setState: string }
+)
+export type Work = {
+  title: string
+  model: 'model.glb'
+  position: Position
+  events: Mappings
+  clipLabels?: Record<string, string>
+  recognition?: Recognition
+  initialState?: string
+  rules?: Rule[]
+  cursor?: string
+}
+export type Issue = Readonly<{
+  code: 'SPEC' | 'SCHEMA' | 'RULE' | 'LIMIT' | 'RESOURCE' | 'GLTF' | 'CLIP' | 'INPUT' | 'RENDER' | 'STYLE'
+  path: string
+  message: string
+}>
+export type Result<T> = { ok: true; value: T } | { ok: false; issue: Issue }
+export type Model = Readonly<{
+  handle: string
+  clips: readonly { name: string; durationMs: number }[]
+}>
+
+export type Playback = Readonly<{
+  event: string // Preset key or custom rule ID
+  clip: string
+  loop: boolean
+  startedMs: number
+  holdPosition?: boolean
+  facePointer?: boolean
+  keepHeading?: boolean
+  mirrorX?: boolean
+}>
+export type Reaction = Readonly<{ id: string; atMs: number; clip?: string; state: string }>
+export type Progress = Readonly<{kind: 'hold' | 'count' | 'sequence'; value: number; total: number}>
+export type RuleStatus = Readonly<{
+  id: string
+  held: boolean
+  waiting: boolean
+  cooldownLeftMs: number
+  progress: readonly Progress[]
+}>
+export type Diagnostics = Readonly<{
+  state: string
+  metrics: Readonly<Partial<Record<Metric, number>>>
+  lastRule: Reaction | null
+  log: readonly Reaction[]
+  rules: readonly RuleStatus[]
+}>
+/** Optional projected reference size for region tests. Defaults to twice the orbit radius. */
+export type Target = Readonly<{ center: Point; radius: number; size?: number }>
+export type PlayerSample = Readonly<{
+  point?: Point
+  wheelY?: number
+  buttons?: number
+  // Explicitly pass null for an attached model or a pointer on another screen.
+  target?: Target | null
+}>
+export interface EventPlayer {
+  travel(atMs: number, center: Point, pointer: Point, viewport: {width: number; height: number}, dtMs: number): Point
+  input(type: Input['type'], atMs: number, sample?: PlayerSample): void
+  tick(atMs: number, sample?: PlayerSample): Playback
+  inspect(): Diagnostics
+  clearOrbit(): void
+  rebase(atMs: number): void
+  // Signed turns. Omit index to query the preset rather than an independent rule.
+  orbitProgress(atMs: number, index?: number): number
+  orbitOptions(): Required<Orbit>[]
+  usesOrbit(): boolean
+  usesRegions(): boolean
+}
+
+export type Display = Readonly<{ id: string; width: number; height: number }>
+export type Input = Readonly<{
+  seq: number
+  atMs: number
+  display: Display
+  point: Point
+  buttons?: number
+} & (
+  | { type: 'motion' | ButtonEdge | 'cancel' }
+  | { type: 'wheel'; wheelY: number }
+)>
+export type ScreenFrame = Readonly<{ display: Display; center: Point; playback: Playback; yaw: number }>
+export interface DesktopSession {
+  accept(event: Input): void
+  frame(atMs: number): ScreenFrame
+  inspect(): Diagnostics
+  relocate(display: Display, atMs: number): void
+  reset(atMs: number): void
+}
+
+// Runtime exports. Work validation also checks clip references and condition semantics.
+export declare const eventNames: readonly EventName[]
+export declare const signalNames: readonly Signal[]
+export declare const metricNames: readonly Metric[]
+export declare function parseManifest(bytes: Uint8Array): unknown
+export declare function serializeManifest(work: Work): string
+export declare function bindWork(source: unknown, names: readonly string[]): Work
+export declare function createPlayer(work: unknown, durations: ReadonlyMap<string, number>, startMs?: number): EventPlayer
+export declare function createSession(work: unknown, durations: ReadonlyMap<string, number>,
+  display: Display, radius: number, startMs?: number, origin?: Point): DesktopSession
+export declare function step(position: Position, previous: Point, pointer: Point,
+  viewport: Pick<Display, 'width' | 'height'>, dtMs: number): Point
+export declare function windowsPoint(pointPx: Point, originPx: Point, scale: number): Point
+export declare function macPoint(pointPt: Point, screenMinX: number, screenMaxY: number): Point
+
+// Host responsibilities. These ports are implemented by the application, never by a work.
+export interface Importer {
+  inspect(bytes: Uint8Array, signal: AbortSignal): Promise<Result<Model>>
+  bind(work: unknown, model: Model): Result<Work>
+  release(handle: string): void
+}
+export interface MouseSource {
+  subscribe(send: (e: Input) => void, lost: (issue: Issue) => void): () => void
+}
+export interface Surface {
+  prepare(model: Model, signal: AbortSignal): Promise<Result<void>>
+  present(display: Display, center: Point, animation: Playback, yaw?: number): void
+  dispose(): void
+}
+export interface CursorStyle {
+  apply(preset: string): Promise<Result<void>>
+  restore(): Promise<Result<void>>
+}

@@ -1,0 +1,83 @@
+[hidden]{display:none!important}
+#stage{height:410px}
+#orbitTools{flex-wrap:wrap}
+.inlineActions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.inlineActions button,#restart,#createRule{padding:6px 12px;font-size:14px}
+#orbitTools p{font-size:13px}
+#observe{padding:16px 21px}
+.meters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:14px}
+.meters>div{padding:0 14px;border-left:1px solid var(--rule);font-size:12px;color:var(--mute)}
+.meters>div:first-child{padding-left:0;border:0}
+.meters b{display:block;margin-top:3px;color:var(--ink);font-size:17px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#liveState{color:#027455}
+#monitor{margin-top:13px;border-top:1px solid #e0e5df;padding-top:10px;font-size:13px;color:var(--mute)}
+#simulators{margin-top:10px}#history{margin-bottom:3px;padding-left:20px;overflow-wrap:anywhere}
+aside{align-self:start}
+.switcher{display:grid;grid-template-columns:1fr 1fr;background:#eef2ec;margin:16px 0 20px;border-radius:11px;padding:4px;gap:4px}
+.switcher button{background:none;border:0;font-size:14px;padding:8px;font-weight:600}
+.switcher button[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 4px #153a3917;color:var(--ink)}
+.switcher span{font:12px var(--mono);padding:2px 5px;border-radius:5px;background:#d3eae0;color:#235741}
+#rulePanel h2{font-size:17px}
+.ruleCard{border:1px solid var(--rule);padding:12px 14px;border-radius:13px;margin-bottom:10px;overflow-wrap:anywhere}
+.ruleCard.active{border-color:#399375;background:#edf9f2}
+.ruleCard.off{background:#f5f5ef;color:var(--mute)}
+.ruleCard strong{font-size:15px;word-break:break-word}
+.ruleCard .body{font-size:13px;color:var(--mute);margin:7px 0}
+.ruleCard .outcome{font-size:13px;color:#145447;white-space:normal;overflow-wrap:anywhere;font-weight:600}
+.ruleCard .rank{font:12px var(--mono);color:#476c61;margin-left:7px;white-space:nowrap}
+.ruleCard .row{gap:6px;flex-wrap:nowrap}
+.ruleCard button{font-size:13px;padding:3px 10px;color:#20594e}
+.ruleCard button.mainEdit{font-weight:600}
+.ruleCard input{width:16px;height:16px;accent-color:#16624f;cursor:pointer;vertical-align:middle;margin:0 8px 2px 0}
+.ruleCard .tools{display:flex;gap:4px;align-items:center;flex:none}
+.ruleCard .tools button{padding:3px 6px}
+.footActions{margin-top:15px;border-top:1px solid var(--rule);padding-top:12px}
+.footActions button{background:#edf6ee;border:1px solid #dbeadf;width:100%;text-align:left;font-weight:600;color:#175a48;padding:10px 12px;font-size:14px}
+.footActions span{float:right}
+.emptyRules{padding:20px 17px;border:1px dashed #abc3b8;border-radius:12px;font-size:14px;color:#3b6158;line-height:1.8}
+dialog{width:min(740px,96vw);max-width:96vw;max-height:92dvh;padding:0;color:var(--ink);border:1px solid var(--rule);border-radius:18px;background:var(--paper);box-shadow:0 20px 70px #10262230}
+dialog::backdrop{background:#122e30a8;backdrop-filter:blur(4px)}
+dialog form{display:grid;grid-template-rows:auto minmax(0,1fr) auto;max-height:91dvh}
+.editHead,.editFoot{padding:14px 22px;background:#fbfcf8}
+.editHead{border-bottom:1px solid var(--rule)}
+#closeEditor{padding:0 9px;border:0;font-size:22px;background:none}
+.editFoot{border-top:1px solid var(--rule)}
+#editError{font-size:14px;margin:0 0 12px;color:#9e370e;background:#ffefe2;border-radius:6px;padding:6px 10px;overflow-wrap:anywhere}
+#editBody{min-height:0;overflow-y:auto;padding:16px 22px 22px;scrollbar-gutter:stable}
+#editBody h3{font-size:16px;margin:18px 0 8px}
+#editBody h3:first-child{margin-top:0}
+#editBody select,#editBody input,#editBody textarea{font-size:14px;width:100%;border:1px solid #c6d4cb;min-width:0;border-radius:8px;padding:7px 8px;background:#fff;color:var(--ink)}
+#editBody textarea{resize:vertical;font:13px/1.65 var(--mono);min-height:92px}
+.formGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr));gap:10px;margin:8px 0}
+.formGrid label,.field{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:13px;color:var(--mute)}
+.condition{border:1px solid #cddbd2;background:#f3f7f1;border-radius:11px;padding:11px 13px;min-width:0;margin:9px 0}
+.condition .condition{background:#fffefa;border-left:3px solid #93c2a9}
+.condition .condition .condition{background:#f4f7f3}
+.conditionHead{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#editBody .conditionHead select{flex:1;min-width:min(140px,100%);background:#17443f;color:white;border-color:#17443f;font-size:14px}
+#editBody .conditionHead span{font:12px var(--mono);color:var(--mute)}
+#editBody button{font-size:13px;padding:6px 10px}
+.hint{font-size:13px;line-height:1.65;color:var(--mute);margin:6px 0;overflow-wrap:anywhere}
+.danger{color:#a54121;border-color:#e9c2af}
+#editBody details{padding:10px 12px;border-radius:10px;background:#eff5f0;font-size:13px;overflow-wrap:anywhere}
+#editBody details p{margin-top:7px}
+@media(min-width:901px){#stage{height:clamp(320px,42vh,440px)}.intro{padding:22px 0 20px}}
+@media(max-width:1040px){.meters>div{padding:0 7px}.meters b{font-size:15px}}
+@media(max-width:630px){
+  .intro{padding:16px 0}.meters{grid-template-columns:1fr 1fr;gap:9px}.meters>div:nth-child(3){border:0;padding-left:0}
+  #editBody,.editHead,.editFoot{padding:12px}.condition{padding:7px}.condition .condition{padding:6px}
+  #orbitTools{padding:11px 12px}.inlineActions{gap:4px}.inlineActions button,#createRule{padding:6px 9px}
+  .editFoot .row{flex-wrap:wrap}.ruleCard{padding:10px}.switcher button{font-size:13px;padding:7px}
+}
+#orbitTarget{display:inline-block;width:min(100%,164px);padding:4px 5px;font-size:14px}
+#orbitGuide.second #orbitArc{stroke:#ffca96}
+#simulators button{font-size:13px}
+#history:empty::before{content:'还没有触发记录。';margin-left:-20px}
+.ruleProgress:not(:empty){display:inline-block;margin-left:8px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;padding:0 6px;background:#fff0d4;color:#8f451a;border-radius:4px}
+@media(max-width:900px){#stage{height:clamp(250px,52vw,370px)}}
+@media(max-width:420px){.ruleCard .rank{display:block;margin:3px 0 0 22px}.ruleCard .tools button{padding:3px 5px}}
+.regionForm{display:grid;grid-template-columns:minmax(100px,180px) minmax(160px,1fr);align-items:center;gap:18px;margin-top:12px}
+.regionForm canvas{position:static;display:block;max-width:100%;width:180px;aspect-ratio:1;height:auto;cursor:crosshair;background:#f3ecdf;outline:1px solid #d9dcd0;border-radius:8px;touch-action:none}
+.regionSettings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px}
+.regionSettings label:first-child{grid-column:1/-1}
+@media(max-width:520px){.regionForm{grid-template-columns:minmax(0,1fr);gap:10px}.regionForm canvas{justify-self:center}}

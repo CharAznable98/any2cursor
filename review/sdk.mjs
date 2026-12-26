@@ -1,0 +1,37 @@
+// Distribution entry for a native host or another editor. No GL renderer or decoder required.
+import validate from './dist/validate.cjs';
+import {events,signals,metrics} from './events.mjs';
+import {checkWork,requireRule} from './work.mjs';
+import {createPlayer as newPlayer} from './behavior.mjs';
+import {makeSession} from './desktop.mjs';
+import {serializeManifest} from './manifest.mjs';
+export {windowsPoint,macPoint} from './desktop.mjs';
+export {parseManifest,serializeManifest} from './manifest.mjs';
+export {step} from './behavior.mjs';
+
+export const eventNames=Object.freeze([...events]);
+export const signalNames=Object.freeze(Object.keys(signals));
+export const metricNames=Object.freeze(Object.keys(metrics));
+export function bindWork(source,names){
+  const work=checkWork(source,names,validate);
+  serializeManifest(work);
+  return structuredClone(work);
+}
+function prepare(source,durations,startMs){
+  requireRule(Number.isFinite(startMs),'INPUT','/startMs','启动时间必须为单调时钟毫秒数。');
+  const clips=new Map(durations);
+  requireRule(clips.size>0&&clips.size<=64,'CLIP','/clips','请提供模型里的 1–64 段动画。');
+  for(const [id,ms] of clips){
+    requireRule(typeof id==='string'&&id.trim().length&&Number.isFinite(ms)&&ms>0&&ms<=30000,
+      'CLIP','/clips','请检查动画名称和毫秒时长。');
+  }
+  const work=bindWork(source,[...clips.keys()]);
+  return {player:newPlayer(work,clips,startMs),position:work.position};
+}
+export function createPlayer(source,durations,startMs=0){
+  return prepare(source,durations,startMs).player;
+}
+export function createSession(source,durations,display,radius,startMs=0,origin){
+  const {player,position}=prepare(source,durations,startMs);
+  return makeSession(player,position,display,radius,startMs,origin);
+}

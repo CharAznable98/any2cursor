@@ -1,0 +1,19 @@
+{
+  "title": "味噌",
+  "model": "model.glb",
+  "position": {
+    "mode": "follow",
+    "speed": 520,
+    "distance": 84
+  },
+  "events": {
+    "idle": "breathe",
+    "move": "trot",
+    "stop": "brake",
+    "leftDown": "swat",
+    "rightDown": "tilt",
+    "wheel": "shake",
+    "inactive": "nap",
+    "wake": "stretch"
+  }
+}

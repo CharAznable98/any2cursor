@@ -1,0 +1,701 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:any2cursor:work",
+  "title": "Any2Cursor · 作品",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "$ref": "#/$defs/name"
+    },
+    "model": {
+      "const": "model.glb"
+    },
+    "position": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "const": "attach"
+            }
+          },
+          "required": [
+            "mode"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "const": "follow"
+            },
+            "speed": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 2400
+            },
+            "distance": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 240
+            }
+          },
+          "required": [
+            "mode",
+            "speed",
+            "distance"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "const": "fixed"
+            },
+            "x": {
+              "$ref": "#/$defs/ratio"
+            },
+            "y": {
+              "$ref": "#/$defs/ratio"
+            }
+          },
+          "required": [
+            "mode",
+            "x",
+            "y"
+          ]
+        }
+      ]
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "idle": {
+          "$ref": "#/$defs/name"
+        },
+        "move": {
+          "$ref": "#/$defs/name"
+        },
+        "stop": {
+          "$ref": "#/$defs/name"
+        },
+        "inactive": {
+          "$ref": "#/$defs/name"
+        },
+        "wake": {
+          "$ref": "#/$defs/name"
+        },
+        "leftDown": {
+          "$ref": "#/$defs/name"
+        },
+        "leftUp": {
+          "$ref": "#/$defs/name"
+        },
+        "rightDown": {
+          "$ref": "#/$defs/name"
+        },
+        "rightUp": {
+          "$ref": "#/$defs/name"
+        },
+        "middleDown": {
+          "$ref": "#/$defs/name"
+        },
+        "middleUp": {
+          "$ref": "#/$defs/name"
+        },
+        "fastOrbit": {
+          "$ref": "#/$defs/name"
+        },
+        "leftClick": {
+          "$ref": "#/$defs/name"
+        },
+        "leftDoubleClick": {
+          "$ref": "#/$defs/name"
+        },
+        "leftLongPress": {
+          "$ref": "#/$defs/name"
+        },
+        "dragStart": {
+          "$ref": "#/$defs/name"
+        },
+        "drag": {
+          "$ref": "#/$defs/name"
+        },
+        "dragEnd": {
+          "$ref": "#/$defs/name"
+        },
+        "wheel": {
+          "$ref": "#/$defs/name"
+        },
+        "wheelUp": {
+          "$ref": "#/$defs/name"
+        },
+        "wheelDown": {
+          "$ref": "#/$defs/name"
+        }
+      },
+      "required": [
+        "idle"
+      ]
+    },
+    "clipLabels": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/label"
+      },
+      "maxProperties": 64
+    },
+    "recognition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stopAfterMs": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 5000
+        },
+        "inactiveAfterMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 3600000
+        },
+        "longPressMs": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 60000
+        },
+        "doubleClickMs": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 2000
+        },
+        "dragDistance": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "wheelGapMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3000
+        },
+        "chaseGapMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "orbit": {
+          "$ref": "#/$defs/orbit"
+        },
+        "orbitCooldownMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600000
+        }
+      }
+    },
+    "initialState": {
+      "$ref": "#/$defs/label"
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      },
+      "minItems": 0,
+      "maxItems": 64
+    },
+    "cursor": {
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "^[a-z][a-z0-9.-]*$"
+    }
+  },
+  "required": [
+    "title",
+    "model",
+    "position",
+    "events"
+  ],
+  "$defs": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+      "not": {
+        "pattern": "^\\s*$"
+      }
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+      "not": {
+        "pattern": "^\\s*$"
+      }
+    },
+    "ratio": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "orbit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "unit": {
+          "enum": [
+            "dip",
+            "radius"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "either",
+            "cw",
+            "ccw"
+          ]
+        },
+        "degrees": {
+          "type": "number",
+          "minimum": 90,
+          "maximum": 3600
+        },
+        "withinMs": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 30000
+        },
+        "minRadius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 4000
+        },
+        "maxRadius": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 4000
+        },
+        "consistency": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1
+        },
+        "maxGapMs": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 2000
+        },
+        "rearmMs": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 10000
+        }
+      }
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "event": {
+              "enum": [
+                "idle",
+                "move",
+                "stop",
+                "inactive",
+                "wake",
+                "leftDown",
+                "leftUp",
+                "rightDown",
+                "rightUp",
+                "middleDown",
+                "middleUp",
+                "fastOrbit",
+                "leftClick",
+                "leftDoubleClick",
+                "leftLongPress",
+                "dragStart",
+                "drag",
+                "dragEnd",
+                "wheel",
+                "wheelUp",
+                "wheelDown",
+                "motion",
+                "scroll",
+                "chasing",
+                "freeChase"
+              ]
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "region": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "shape": {
+                  "enum": [
+                    "ellipse",
+                    "rect"
+                  ]
+                },
+                "x": {
+                  "$ref": "#/$defs/ratio"
+                },
+                "y": {
+                  "$ref": "#/$defs/ratio"
+                },
+                "width": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 2
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 2
+                }
+              },
+              "required": [
+                "shape",
+                "x",
+                "y",
+                "width",
+                "height"
+              ]
+            }
+          },
+          "required": [
+            "region"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "metric": {
+              "enum": [
+                "speed",
+                "acceleration",
+                "direction",
+                "distance",
+                "radiusRatio",
+                "offsetX",
+                "offsetY",
+                "x",
+                "y",
+                "dx",
+                "dy",
+                "velocityX",
+                "velocityY",
+                "idleMs",
+                "stillMs",
+                "movingMs",
+                "chasingMs",
+                "leftMs",
+                "rightMs",
+                "middleMs",
+                "stateMs",
+                "orbitDegrees",
+                "wheelY"
+              ]
+            },
+            "op": {
+              "enum": [
+                ">=",
+                ">",
+                "<=",
+                "<",
+                "==",
+                "!="
+              ]
+            },
+            "value": {
+              "type": "number",
+              "minimum": -1000000000000,
+              "maximum": 1000000000000
+            }
+          },
+          "required": [
+            "metric",
+            "op",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "pressed": {
+              "enum": [
+                "left",
+                "right",
+                "middle"
+              ]
+            }
+          },
+          "required": [
+            "pressed"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "$ref": "#/$defs/label"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/condition"
+              },
+              "minItems": 1,
+              "maxItems": 16
+            }
+          },
+          "required": [
+            "all"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/condition"
+              },
+              "minItems": 1,
+              "maxItems": 16
+            }
+          },
+          "required": [
+            "any"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "not"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "hold": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ms": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600000
+                },
+                "when": {
+                  "$ref": "#/$defs/condition"
+                }
+              },
+              "required": [
+                "ms",
+                "when"
+              ]
+            }
+          },
+          "required": [
+            "hold"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "times": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 100
+                },
+                "withinMs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600000
+                },
+                "when": {
+                  "$ref": "#/$defs/condition"
+                }
+              },
+              "required": [
+                "times",
+                "withinMs",
+                "when"
+              ]
+            }
+          },
+          "required": [
+            "count"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sequence": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/condition"
+                  },
+                  "minItems": 2,
+                  "maxItems": 16
+                },
+                "withinMs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600000
+                }
+              },
+              "required": [
+                "steps",
+                "withinMs"
+              ]
+            }
+          },
+          "required": [
+            "sequence"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "orbit": {
+              "$ref": "#/$defs/orbit"
+            }
+          },
+          "required": [
+            "orbit"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "script": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "script"
+          ]
+        }
+      ]
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/label"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "clip": {
+          "$ref": "#/$defs/name"
+        },
+        "play": {
+          "enum": [
+            "once",
+            "loop"
+          ]
+        },
+        "facing": {
+          "enum": [
+            "pointer",
+            "heading",
+            "mirror"
+          ]
+        },
+        "holdPosition": {
+          "type": "boolean"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "cooldownMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600000
+        },
+        "setState": {
+          "$ref": "#/$defs/label"
+        }
+      },
+      "required": [
+        "id",
+        "when"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "clip"
+          ]
+        },
+        {
+          "required": [
+            "setState"
+          ]
+        }
+      ]
+    }
+  }
+}

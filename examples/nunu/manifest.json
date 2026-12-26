@@ -1,0 +1,87 @@
+{
+  "title": "琴音努努",
+  "model": "model.glb",
+  "position": {
+    "mode": "follow",
+    "speed": 600,
+    "distance": 62
+  },
+  "clipLabels": {
+    "idle": "待机",
+    "follow": "跑步",
+    "punchLeft": "左拳",
+    "punchRight": "右拳",
+    "pat": "摸头",
+    "wave": "招手",
+    "lucky": "抱币",
+    "dizzy": "转晕",
+    "doze": "打盹",
+    "fall": "摔倒"
+  },
+  "events": {
+    "idle": "idle",
+    "inactive": "doze",
+    "leftClick": "punchLeft",
+    "rightDown": "punchRight",
+    "middleDown": "wave",
+    "fastOrbit": "dizzy"
+  },
+  "rules": [
+    {
+      "id": "追着跑",
+      "when": { "event": "chasing" },
+      "clip": "follow",
+      "play": "loop",
+      "facing": "pointer",
+      "priority": 4
+    },
+    {
+      "id": "跑得太急",
+      "when": {
+        "all": [
+          { "hold": { "ms": 520, "when": { "event": "freeChase" } } },
+          { "metric": "distance", "op": ">=", "value": 320 }
+        ]
+      },
+      "clip": "fall",
+      "play": "once",
+      "facing": "heading",
+      "holdPosition": true,
+      "priority": 32,
+      "cooldownMs": 18000
+    },
+    {
+      "id": "点黄衫抱币",
+      "when": {
+        "all": [
+          { "event": "leftClick" },
+          { "region": { "shape": "rect", "x": 0.5, "y": 0.765, "width": 0.2, "height": 0.22 } }
+        ]
+      },
+      "clip": "lucky",
+      "priority": 40
+    },
+    {
+      "id": "点角色摸头",
+      "when": {
+        "all": [
+          { "event": "leftClick" },
+          { "any": [
+            { "region": { "shape": "ellipse", "x": 0.5, "y": 0.34, "width": 0.78, "height": 0.69 } },
+            { "region": { "shape": "rect", "x": 0.5, "y": 0.775, "width": 0.38, "height": 0.45 } },
+            { "region": { "shape": "rect", "x": 0.5, "y": 0.635, "width": 0.68, "height": 0.23 } }
+          ] }
+        ]
+      },
+      "clip": "pat",
+      "priority": 40
+    }
+  ],
+  "recognition": {
+    "chaseGapMs": 112,
+    "orbit": {
+      "degrees": 720,
+      "withinMs": 2400
+    }
+  }
+}

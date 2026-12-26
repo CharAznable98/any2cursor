@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src {{scriptPolicy}}; style-src 'unsafe-inline'; img-src data: blob:; connect-src blob:">
+<title>Any2Cursor · 作品编辑器</title>
+<style>
+:root{--bg:#f5f5ee;--ink:#143234;--mute:#516967;--rule:#d2dbd5;--mint:#aff0ce;--paper:#fffefa;--mono:ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+button,select,input{font:inherit;color:inherit;max-width:100%;min-width:0}
+button,select{cursor:pointer}button{padding:8px 14px;border:1px solid var(--rule);background:var(--paper);border-radius:9px;white-space:nowrap}
+button:hover,select:hover{border-color:#4a7b70}button[aria-pressed=true],button.primary{border-color:var(--ink);color:white;background:var(--ink)}
+button:disabled{cursor:default;opacity:.45}
+:focus-visible{outline:3px solid #ff9c55;outline-offset:3px}
+header,main,footer{width:min(1180px,93%);margin:auto}
+header,footer,.row,.cap,.hud{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{padding:18px 0;border-bottom:1px solid var(--rule)}
+.brand{display:flex;align-items:center;gap:10px;font-size:22px;font-weight:750;letter-spacing:-.8px}
+small,code{font:12px/1.5 var(--mono);letter-spacing:.2px}
+small,.soft,footer{color:var(--mute)}
+h1{font-size:clamp(27px,3.3vw,42px);line-height:1.25;margin:0 0 9px;letter-spacing:-1px}
+h2{font-size:19px;line-height:1.4;margin:0}p{margin:0}.intro{padding:28px 0 22px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(355px,37%);gap:18px}
+#stage{position:relative;isolation:isolate;border-radius:19px;overflow:hidden;height:435px;color:#e9fff6;background-color:#143337;background-image:radial-gradient(ellipse at 45% 50%,#35575b,transparent 72%);user-select:none;touch-action:none}
+#stage:before{content:"";position:absolute;inset:0;background:radial-gradient(#bfd5d828 .9px,transparent .95px) center / 20px 20px;z-index:-1}
+#stage>*{pointer-events:none}#stage [hidden]{display:none}
+#previewFrame{position:relative}
+#followTools{position:absolute;right:14px;bottom:11px;display:flex;gap:6px}
+#followTools[hidden],#stage.following #status{display:none}
+#followTools button{display:flex;gap:6px;align-items:center;background:#19383cea;border-color:#92c1b470;color:#e5f5ee;font-size:13px;padding:5px 10px}
+#followTools button:hover{background:#2f5958;border-color:var(--mint)}
+#followTools #chaseDemo{background:var(--mint);color:#153735;border-color:transparent;font-weight:600}
+#followTools #chaseDemo:hover{background:#d1ffe3}
+#stage.following .bot{right:193px}
+#stage.chase-demo #orbitGuide{visibility:hidden}
+#stage.chase-demo+#followTools #chaseDemo svg{background:currentColor;border-radius:2px;height:10px}
+@media(max-width:500px){#followTools{right:9px;gap:4px}#followTools button{padding:6px;font-size:12px}#stage.following .bot{right:166px}}
+#orbitGuide,#orbitPointer{position:absolute;left:0;top:0}
+#orbitGuide{aspect-ratio:1;overflow:visible}
+#orbitArc{stroke:var(--mint);stroke-linecap:round;stroke-dasharray:100;stroke-dashoffset:100}
+#orbitGuide.hit #orbitArc{stroke:#ffbe73}
+#orbitPointer{z-index:2;filter:drop-shadow(0 2px 3px #091c28aa)}
+#orbitTools{margin:14px 0;background:#e6f3eb;border:1px solid #c9dfd2;border-radius:15px;padding:12px 16px}
+#orbitTools:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:10px}
+#orbitTools p{margin:1px 0 0}
+#degrees{font:14px var(--mono);color:#276a5a;margin-left:10px}
+#orbitDemo{background:#163e3a;color:white;padding:8px 15px;font-size:14px;border:0}
+#orbitDemo:hover{background:#20584d}
+#model,#shadow{position:absolute;top:0;left:0;will-change:transform}
+#shadow{background:radial-gradient(ellipse,#07121580,transparent 68%)}
+.hud{position:absolute;left:20px;right:20px;font:12px/1.5 var(--mono);letter-spacing:.4px;color:#cfe7e2}
+.hud span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top{top:18px}.bot{bottom:18px}.live{display:inline-flex;align-items:center;gap:9px}
+.live:before{content:'';background:var(--mint);border-radius:50%;width:7px;height:7px}
+#note{position:absolute;top:40%;width:100%;text-align:center;color:white;padding:0 20px}
+aside,article{background:var(--paper);border:1px solid var(--rule);border-radius:19px;padding:20px 22px;min-width:0}
+article{margin-top:15px}.cap{margin-bottom:12px}
+.choices{display:flex;gap:6px;flex-wrap:wrap}.choices button{flex:1;display:flex;justify-content:center;align-items:center;gap:8px}
+.dot{width:14px;height:14px;border-radius:50%;background:linear-gradient(140deg,#f9ad5f 60%,#fff5dd 61%);border:1px solid #fff9}
+.butter{background:linear-gradient(150deg,#ffdf79 50%,#c786c6 51% 74%,#82dccd 75%)}
+.choices:has(.butter) button{padding-inline:9px;gap:5px}
+.gray{background:linear-gradient(140deg,#47516a 60%,#fff5dd 61%)}
+select,input[type=text]{width:100%;padding:7px 9px;border-radius:8px;border:1px solid var(--rule);background:var(--paper)}
+.tiny{font-size:13px;color:var(--mute);margin-top:9px}
+pre{white-space:pre-wrap;word-break:break-word;font:13px/1.55 var(--mono);padding:15px;border-radius:12px;background:var(--bg)}
+details{margin-top:15px}summary{cursor:pointer}footer{align-items:start;margin:24px auto;font-size:12px;overflow-wrap:anywhere}footer details{margin:0;max-width:100%}
+#groups{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:13px 0 10px}
+#groups button{display:flex;justify-content:center;align-items:center;gap:6px;font-size:14px;padding:7px 2px}
+#groups span{opacity:.8;font:11px var(--mono)}
+.loop{font-size:10px;color:#346b5c;background:#e5f4ea;border-radius:4px;margin-left:5px;padding:1px 3px;white-space:nowrap}
+#eventHint{margin:8px 0 13px;min-height:42px}
+.binding{display:grid;grid-template-columns:111px minmax(0,1fr) 40px;align-items:center;gap:12px;padding:7px 4px;border-top:1px solid #e1e6df}
+.binding button{padding:6px 0;background:#e6f4ec;border:1px solid transparent;color:#155944;font-size:16px}
+.binding.active{background:#ebf8ee}.binding.active label{font-weight:700;color:#096b52}
+.binding.active button{background:#145c4e;color:white}
+label{font-size:14px}
+#params{min-height:36px;display:flex;gap:18px;align-items:center;margin-top:10px}#params label{flex:1}#params input{display:block;width:100%;accent-color:#0d725b}
+#message{overflow-wrap:anywhere}.error{color:#a23716}
+.secondary{display:flex;gap:7px;flex-wrap:wrap}.secondary button{padding:6px 10px;font-size:14px}
+#title{max-width:210px}
+#upload{background:#e3f3e9;color:#145447;border-color:#c2dcd0}
+#reset{border:none;color:#276a5a;padding:0;background:none;font-size:13px}
+a{color:inherit}
+@media(max-width:900px){.layout{grid-template-columns:1fr}#stage{height:315px}aside,article{padding:17px}.intro{padding:22px 0}header small{display:none}.hud{left:14px;right:14px;font-size:11px}}
+@media(max-width:530px){.brand{font-size:17px}.brand svg{display:none}header{flex-wrap:wrap}button{padding:7px 10px;font-size:14px}.row{flex-wrap:wrap}
+#stage{height:260px}#groups button{flex-direction:column;gap:2px}.loop{display:block;width:fit-content;margin:0}.binding{grid-template-columns:75px minmax(0,1fr) 33px;gap:5px;padding:7px 1px}.binding select{font-size:13px}.cap{flex-wrap:wrap}#title{max-width:100%}footer{display:block}}
+{{styles}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#153a39"/><path fill="#c2f8d8" d="M7 5 26 17 17 18 13 26Z"/><circle cx="24" cy="8" r="4" fill="#ff995e"/></svg>Any2Cursor　<small>互动作品编辑器</small></div>
+<div class="secondary"><button id="upload">导入作品</button>{{filePicker}}{{saveActions}}</div>
+</header>
+<main>
+<div class="intro"><h1>定义模型如何回应鼠标</h1>
+<p class="soft">直接给预设事件选动画，或把距离、速度和操作顺序组合成自己的规则。{{saveHint}}</p></div>
+<div class="layout">
+<div>
+<div id="previewFrame">
+<div id="stage" tabindex="0" aria-label="模型预览。快速环绕、移动、按键、双击、长按、拖动或滚动触发动画，方向键模拟移动，空格模拟左键。">
+<div id="shadow" hidden></div>
+<div id="orbitGuide" hidden><svg viewBox="0 0 200 200" style="display:block;overflow:visible" aria-hidden="true" fill="none">
+  <circle cx="100" cy="100" r="100" stroke="#c3f3dc99" stroke-dasharray="3 5" stroke-width="1.15"/>
+  <circle cx="100" cy="100" r="100" stroke-width="2" transform="rotate(-90 100 100)" id="orbitArc" pathLength="100"/>
+  <path d="M-4 105 0 97 4 105M196 95 200 103 204 95" stroke="#bbf4dc" stroke-linecap="round" stroke-width="1.8"/>
+</svg></div>
+<canvas id="model" hidden></canvas>
+<div id="orbitPointer" hidden><svg style="display:block" aria-hidden="true" viewBox="0 0 44 44" width="44" height="44"><path d="M22 22 39 31 31 32 28 40Z" fill="#ff994e" stroke="white" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+<div class="hud top"><span class="live" id="name">加载模型</span><span id="count"></span></div>
+<div class="hud bot"><span id="action"></span><span id="status"></span></div>
+<div id="note">读取内置样本…</div>
+</div>
+<div id="followTools" hidden>
+<button id="overview" type="button" title="切换预览范围，不影响桌面角色大小">查看全景</button>
+<button id="chaseDemo" type="button" title="从初始状态模拟鼠标快速移向远处，只影响预览区"><svg width="10" height="11" viewBox="0 0 10 11" aria-hidden="true"><path fill="currentColor" d="M1 0 10 5.5 1 11Z"/></svg><span>演示追赶</span></button>
+</div>
+</div>
+<div id="orbitTools" hidden>
+<div><strong id="orbitLabel">快速环绕</strong><select id="orbitTarget" aria-label="选择演示的环绕条件" hidden></select><span id="degrees">0°</span><p id="orbitHint" class="tiny"></p></div>
+<div class="inlineActions"><button id="orbitSettings" type="button">调条件</button><button id="orbitDemo" type="button">演示两圈</button></div>
+</div>
+<article id="observe">
+<div class="row"><h2>实时反馈</h2><button id="restart">重置状态</button></div>
+<div class="meters"><div>作品状态<b id="liveState">—</b></div><div>速度 · DIP/s<b id="liveSpeed">—</b></div><div>距离 · DIP<b id="liveDistance">—</b></div><div>最近触发<b id="liveRule">—</b></div></div>
+<details id="monitor"><summary>输入模拟与触发记录</summary>
+<div class="inlineActions" id="simulators"><button data-sim="triple">三次中键</button><button data-sim="sequence">先左后右</button><button data-sim="near">停在附近</button><button data-sim="flick">向右甩动</button></div>
+<ol id="history"></ol></details></article>
+<article>
+<div class="cap"><h2>位置模式</h2><small>独立于动画设置</small></div>
+<div class="choices" id="modes"><button data-mode="attach">绑定</button><button data-mode="follow">跟随</button><button data-mode="fixed">固定</button></div>
+<div id="params"></div>
+<p class="tiny" id="positionHint"></p>
+<div class="row" style="margin-top:12px"><label for="cursor">光标样式</label><select id="cursor" style="width:160px"><option value="system">系统默认</option><option value="crosshair">十字</option><option value="amber">琥珀球</option></select></div>
+</article>
+</div>
+<aside>
+<div class="cap"><h2>作品</h2><input type="text" id="title" aria-label="作品名" maxlength="96"></div>
+{{examples}}
+<p class="tiny" id="message" role="status">就绪</p>
+<div class="switcher" role="group" aria-label="选择配置方式">
+<button id="presetTab">预设事件</button><button id="ruleTab">自定义规则 <span id="rulesCount"></span></button>
+</div>
+<div id="presetPanel">
+<div class="row"><h2>事件 → 动画</h2><button id="reset">还原映射</button></div>
+<div id="groups" role="group" aria-label="事件分组与已配置数量"></div>
+<p class="tiny" id="eventHint"></p>
+<div id="events"></div>
+<p class="tiny">只有待机必填。带「循环」标记的动画持续播放，其他动画播放一次。点击 ▶ 可单独试播。</p>
+</div>
+<div id="rulePanel" hidden>
+<div class="row cap"><h2>触发条件与响应</h2><button class="primary" id="createRule">＋ 新建规则</button></div>
+<div id="rulesList"></div>
+<p class="tiny">优先级高的规则先响应。同级按列表顺序。关闭规则可以暂时停用，设置会保留。</p>
+</div>
+<div class="footActions"><button id="settings" type="button">识别设置与初始状态 <span>↗</span></button></div>
+</aside>
+</div>
+<article>
+<div class="cap"><h2>作品文件</h2><div class="secondary"><button id="download">下载当前模型</button></div></div>
+<p>{{fileHint}}只选模型时，引擎会列出片段，并暂用第一段作为待机。</p>
+<p class="tiny">{{exportHint}}</p>
+<details id="show"><summary>查看实时配置</summary><pre id="manifest"></pre></details>
+</article>
+</main>
+<footer><span>Any2Cursor　/　Windows · macOS {{edition}}</span><details><summary>开源组件许可</summary>{{license}}</details></footer>
+<dialog id="editDialog" aria-labelledby="editTitle">
+<form id="editForm" autocomplete="off">
+<div class="editHead row"><h2 id="editTitle"></h2><button type="button" id="closeEditor" aria-label="关闭编辑器">×</button></div>
+<div id="editBody"></div>
+<div class="editFoot"><p role="alert" id="editError" hidden></p><div class="row"><div class="inlineActions" id="extraActions"></div>
+<div class="inlineActions"><button type="button" id="cancelEditor">取消</button><button class="primary" type="submit" id="applyEditor">应用到作品</button></div></div></div>
+</form></dialog>
+{{bundle}}
+</body>
+</html>
