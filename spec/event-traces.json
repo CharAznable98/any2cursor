@@ -1,0 +1,137 @@
+{
+  "example": "pepper",
+  "cases": [
+    {
+      "name": "single",
+      "steps": [
+        {"atMs": 0, "type": "leftDown", "point": {"x": 50, "y": 70}},
+        {"atMs": 40, "type": "leftUp"},
+        {"atMs": 339, "expect": "idle"},
+        {"atMs": 340, "expect": "leftClick"}
+      ]
+    },
+    {
+      "name": "double",
+      "steps": [
+        {"atMs": 0, "type": "leftDown", "point": {"x": 50, "y": 70}},
+        {"atMs": 40, "type": "leftUp"},
+        {"atMs": 180, "type": "leftDown", "point": {"x": 52, "y": 70}},
+        {"atMs": 220, "type": "leftUp"},
+        {"atMs": 220, "expect": "leftDoubleClick"},
+        {"atMs": 340, "expect": "leftDoubleClick"},
+        {"atMs": 750, "expect": "idle"}
+      ]
+    },
+    {
+      "name": "hold",
+      "steps": [
+        {"atMs": 0, "type": "leftDown", "point": {"x": 50, "y": 70}},
+        {"atMs": 499, "expect": "idle"},
+        {"atMs": 500, "expect": "leftLongPress"},
+        {"atMs": 600, "type": "leftUp"},
+        {"atMs": 920, "expect": "leftLongPress"},
+        {"atMs": 1500, "expect": "idle"}
+      ]
+    },
+    {
+      "name": "drag",
+      "steps": [
+        {"atMs": 0, "type": "leftDown", "point": {"x": 50, "y": 70}},
+        {"atMs": 40, "type": "motion", "point": {"x": 62, "y": 70}},
+        {"atMs": 40, "expect": "dragStart"},
+        {"atMs": 370, "expect": "drag"},
+        {"atMs": 799, "expect": "drag"},
+        {"atMs": 800, "type": "leftUp"},
+        {"atMs": 800, "expect": "dragEnd"},
+        {"atMs": 1300, "expect": "idle"}
+      ]
+    },
+    {
+      "name": "cancel",
+      "steps": [
+        {"atMs": 0, "type": "leftDown", "point": {"x": 50, "y": 70}},
+        {"atMs": 40, "type": "motion", "point": {"x": 62, "y": 70}},
+        {"atMs": 370, "expect": "drag"},
+        {"atMs": 400, "type": "cancel"},
+        {"atMs": 405, "type": "leftUp"},
+        {"atMs": 405, "expect": "idle"},
+        {"atMs": 800, "expect": "idle"}
+      ]
+    },
+    {
+      "name": "wheel",
+      "steps": [
+        {"atMs": 0, "type": "wheel", "wheelY": -1, "point": {"x": 50, "y": 70}},
+        {"atMs": 0, "expect": "wheelUp"},
+        {"atMs": 30, "type": "wheel", "wheelY": 1},
+        {"atMs": 30, "expect": "wheelDown"},
+        {"atMs": 60, "type": "wheel", "wheelY": 1},
+        {"atMs": 360, "expect": "idle"}
+      ]
+    },
+    {
+      "name": "fast orbit",
+      "target": {"center": {"x": 100, "y": 100}, "radius": 80},
+      "steps": [
+        {"atMs": 0, "type": "motion", "point": {"x": 180, "y": 100}},
+        {"atMs": 110, "type": "motion", "point": {"x": 157, "y": 157}},
+        {"atMs": 220, "type": "motion", "point": {"x": 100, "y": 180}},
+        {"atMs": 330, "type": "motion", "point": {"x": 43, "y": 157}},
+        {"atMs": 440, "type": "motion", "point": {"x": 20, "y": 100}},
+        {"atMs": 550, "type": "motion", "point": {"x": 43, "y": 43}},
+        {"atMs": 660, "type": "motion", "point": {"x": 100, "y": 20}},
+        {"atMs": 770, "type": "motion", "point": {"x": 157, "y": 43}},
+        {"atMs": 770, "expect": "idle"},
+        {"atMs": 880, "type": "motion", "point": {"x": 180, "y": 100}},
+        {"atMs": 880, "expect": "idle"},
+        {"atMs": 990, "type": "motion", "point": {"x": 157, "y": 157}},
+        {"atMs": 1100, "type": "motion", "point": {"x": 100, "y": 180}},
+        {"atMs": 1210, "type": "motion", "point": {"x": 43, "y": 157}},
+        {"atMs": 1320, "type": "motion", "point": {"x": 20, "y": 100}},
+        {"atMs": 1430, "type": "motion", "point": {"x": 43, "y": 43}},
+        {"atMs": 1540, "type": "motion", "point": {"x": 100, "y": 20}},
+        {"atMs": 1650, "type": "motion", "point": {"x": 157, "y": 43}},
+        {"atMs": 1650, "expect": "idle"},
+        {"atMs": 1760, "type": "motion", "point": {"x": 180, "y": 100}},
+        {"atMs": 1760, "expect": "fastOrbit"},
+        {"atMs": 2900, "expect": "fastOrbit"},
+        {"atMs": 4000, "expect": "idle"}
+      ]
+    },
+    {
+      "name": "pat inside 50 DIP",
+      "target": {"center": {"x": 100, "y": 100}, "radius": 80},
+      "steps": [
+        {"atMs": 0, "type": "leftDown", "point": {"x": 130, "y": 140}, "expect": "靠近轻拍", "state": "平静"},
+        {"atMs": 40, "type": "leftUp"},
+        {"atMs": 340, "expect": "靠近轻拍"},
+        {"atMs": 525, "expect": "idle"}
+      ]
+    },
+    {
+      "name": "ordinary click outside 50 DIP",
+      "target": {"center": {"x": 100, "y": 100}, "radius": 80},
+      "steps": [
+        {"atMs": 0, "type": "leftDown", "point": {"x": 131, "y": 140}, "expect": "idle"},
+        {"atMs": 40, "type": "leftUp"},
+        {"atMs": 340, "expect": "leftClick"}
+      ]
+    },
+    {
+      "name": "triple and recover",
+      "target": {"center": {"x": 100, "y": 100}, "radius": 80},
+      "steps": [
+        {"atMs": 0, "type": "middleDown", "point": {"x": 100, "y": 100}, "expect": "middleDown", "state": "平静"},
+        {"atMs": 60, "type": "middleUp"},
+        {"atMs": 250, "type": "middleDown", "expect": "middleDown"},
+        {"atMs": 300, "type": "middleUp"},
+        {"atMs": 500, "type": "middleDown", "expect": "三次中键", "state": "兴奋"},
+        {"atMs": 570, "type": "middleUp"},
+        {"atMs": 1500, "expect": "idle", "state": "兴奋"},
+        {"atMs": 3499, "expect": "idle", "state": "兴奋"},
+        {"atMs": 3500, "expect": "平静下来", "state": "平静"},
+        {"atMs": 4400, "expect": "idle", "state": "平静"}
+      ]
+    }
+  ]
+}

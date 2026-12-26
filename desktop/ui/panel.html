@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src blob:">
+<title>Any2Cursor</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body class="waiting">
+<svg xmlns="http://www.w3.org/2000/svg" class="library" aria-hidden="true">
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v2M3 7v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-1M12 14h10m-6-4-4 4 4 4"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 15v3a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-3"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 5v14M15.5 5v14" stroke-width="3.6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6.5 4.5v15L19 12Z" fill="currentColor"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20H4V4h8m8 9v7h-4M10 10l8-8 4 4-8 8-5 1Z"/></symbol>
+  <symbol id="i-follow" viewBox="0 0 24 24"><path d="m10 4 11 8-6 1-3 6ZM3 7h3m-4 5h5m-3 5h3"/></symbol>
+  <symbol id="i-attach" viewBox="0 0 24 24"><path d="m4 3 16 10-7 1-3 7Z"/></symbol>
+  <symbol id="i-fixed" viewBox="0 0 24 24"><path d="m9 4-1 7-3 3h14l-3-3-1-7M7 4h10m-5 10v7"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8m5-5a8.5 8.5 0 1 1-10 0"/></symbol>
+  <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M7 6c-7 2-6 9 5 9 13 0 12-9 1-10m-4 7 3 3-3 3"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M10 4Q9 12 2 13q7 1 8 8 1-7 8-8-7-1-8-9Zm9-3v6m-3-3h6"/></symbol>
+</svg>
+<header>
+  <div class="brand"><img src="images/icon.png" alt="" width="36" height="36">Any2Cursor</div>
+  <div class="toolbar">
+    <button id="library" hidden><svg><use href="#i-grid"/></svg>作品库 <span id="total"></span></button>
+    <button id="import" class="loaded" title="选择一个 ZIP 或 GLB，可为 GLB 同时选择 JSON"><svg><use href="#i-open"/></svg>导入作品</button>
+    <button id="export" class="loaded" data-loaded title="另存模型和互动清单为一个 ZIP"><svg><use href="#i-save"/></svg>导出作品</button>
+    <button id="pause" class="primary loaded" data-loaded><svg><use href="#i-pause"/></svg><span>暂停显示</span></button>
+  </div>
+</header>
+<section id="opening" role="status">正在打开作品库…</section>
+<main id="welcome" hidden>
+  <div class="stage poster" aria-hidden="true">
+    <svg viewBox="0 0 400 412" fill="none">
+      <defs>
+        <linearGradient id="paper" x2=".4" y2="1"><stop stop-color="#ffcc6e"/><stop offset="1" stop-color="#f7a34a"/></linearGradient>
+        <linearGradient id="mint" x2=".2" y2="1"><stop stop-color="#bff5db"/><stop offset="1" stop-color="#72d5b5"/></linearGradient>
+        <radialGradient id="blur"><stop stop-color="#bf6821" stop-opacity=".23"/><stop offset="1" stop-color="#bf6821" stop-opacity="0"/></radialGradient>
+      </defs>
+      <ellipse cx="198" cy="336" rx="145" ry="26" fill="url(#blur)"/>
+      <path d="M100 263C-37 250 61 165 213 150S433 213 286 249" stroke="#d69d58" stroke-width="1.7" stroke-dasharray="4 7" stroke-linecap="round" transform="rotate(-24 210 206)"/>
+      <g stroke="#d1843c" stroke-width="2.2" stroke-linejoin="round">
+        <path d="M88 299 70 185Q67 168 85 166L135 161Q146 160 154 171L162 181L280 173Q295 172 297 187L312 293Z" fill="#ed9840"/>
+        <g transform="rotate(7,220,220)">
+          <rect x="134" y="158" width="155" height="121" rx="11" fill="#fffcf3" stroke="#e4c099"/>
+          <path d="M259 174V208M268 179V207M250 185V208" stroke="#b0d6c8" stroke-width="4" stroke-linecap="round"/>
+        </g>
+        <rect x="98" y="182" width="159" height="97" rx="10" fill="#fffef8" stroke="#dfbc9b" transform="rotate(-9 98 182)"/>
+        <path d="M90 304 98 220Q99 207 113 206L303 195Q318 194 316 211L300 296Q298 309 283 310L109 319Q88 320 90 304Z" fill="url(#paper)"/>
+        <path d="M103 228L104 221Q105 213 114 212L302 201" stroke="#ffe5a3" stroke-linecap="round" stroke-width="3.5"/>
+      </g>
+      <g transform="rotate(-8 185 142)" stroke="#19534a" stroke-width="3.1" stroke-linejoin="round">
+        <path d="M186 59 250 92V163L186 200 122 163V92Z" fill="url(#mint)" stroke="#fffaf0" stroke-width="14"/>
+        <path d="M186 59 250 92 186 128 122 92Z" fill="#d6f5df"/>
+        <path d="M186 128 122 92V163L186 200Z" fill="url(#mint)"/>
+        <path d="M186 128 250 92V163L186 200Z" fill="#30927b"/>
+        <path d="M145 93 185 72M134 114V149" stroke="#ffffed" stroke-width="4.5" stroke-linecap="round"/>
+      </g>
+      <path d="M176 257Q189 256 189 243Q191 255 202 256Q190 258 189 271Q188 259 176 257Z" fill="#ffedbf"/>
+      <g stroke="#fffaf0" stroke-width="6.5" stroke-linejoin="round">
+        <path d="M256 238 327 282 294 288 277 318Z" fill="#164e48"/>
+        <circle cx="319" cy="310" r="12" fill="#ff8840"/>
+      </g>
+      <g fill="#f5a73e"><path d="M89 73q1 16 15 17-14 1-15 17-1-16-15-17 14-1 15-17M309 105q1 12 12 13-11 1-12 13-1-12-12-13 11-1 12-13M110 65q0 7 7 8-7 0-7 8-1-7-7-8 6 0 7-8"/></g>
+      <g fill="#3b907c"><circle cx="60" cy="282" r="4"/><circle cx="281" cy="71" r="4"/><circle cx="336" cy="170" r="3"/></g>
+    </svg>
+  </div>
+  <section class="intro">
+    <h1 id="welcomeTitle">导入你的第一个作品</h1>
+    <p>打开作品后，角色就能在桌面上跟随鼠标，<br>按作品设置的规则回应你的操作。</p>
+    <div class="choose"><button id="firstImport" class="primary"><svg><use href="#i-open"/></svg>导入作品</button><span>或将文件拖到这里</span></div>
+    <div class="formats">
+      <h2>已有作品包</h2>
+      <p>直接选择 ZIP 文件，无需解压。</p>
+      <h2>使用自己的模型</h2>
+      <p>选择带动画的 GLB，可同时选择 JSON 清单。<br>只选 GLB 时，在编辑器里为事件指定动画。</p>
+    </div>
+  </section>
+</main>
+<main id="workspace" hidden>
+  <section class="stage" aria-label="角色预览">
+    <div class="stage-header">
+      <div class="title"><h1 id="name">载入中</h1><div id="count"></div></div>
+      <button class="subtle" id="resetView" title="恢复预览角度" aria-label="恢复预览角度"><svg><use href="#i-rotate"/></svg></button>
+    </div>
+    <div class="paper">
+      <svg class="drawing" viewBox="0 0 400 360" aria-hidden="true">
+        <path d="M55 234C-22 197 112 112 273 106S454 224 109 235C60 235 37 228 27 213" fill="none" stroke="#cb8a47" opacity=".55" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="4 6" transform="rotate(-17,200,180)"/>
+        <g fill="#f2ac51"><path d="M58 100q1 12 11 13-10 1-11 12-1-11-11-12 10-1 11-13M79 88q0 6 6 7-6 0-6 7-1-7-6-7 5-1 6-7M340 246q1 12 10 13-9 1-10 12-1-11-10-12 9-1 10-13Z"/></g>
+        <g fill="#4e907d"><circle cx="69" cy="258" r="3.5"/><circle cx="355" cy="222" r="2.6"/></g>
+        <g transform="translate(312,60) rotate(-6)"><path d="M0 0 22 14 12 16 7 25Z" fill="#215951" stroke="#fffdf6" stroke-width="3" stroke-linejoin="round"/><circle cx="26" cy="27" r="5.5" fill="#ff9852" stroke="#fffdf6" stroke-width="2"/></g>
+      </svg>
+      <div class="shadow"></div>
+      <canvas id="figure" aria-label="可拖动旋转的作品预览" tabindex="0"></canvas>
+      <p id="unavailable" hidden></p>
+    </div>
+    <div class="stage-footer">
+      <p id="hint">拖动旋转模型</p>
+      <div id="actions" aria-label="试播动画"></div>
+    </div>
+  </section>
+  <section class="controls">
+    <div class="row heading"><h2>桌面设置</h2><span class="badge"><i></i><span id="phase">正在载入</span></span></div>
+    <fieldset id="settings" disabled>
+      <legend>移动方式</legend>
+      <div class="segmented" id="modes">
+        <button data-mode="follow"><svg><use href="#i-follow"/></svg>跟随</button>
+        <button data-mode="attach"><svg><use href="#i-attach"/></svg>绑定</button>
+        <button data-mode="fixed"><svg><use href="#i-fixed"/></svg>固定</button>
+      </div>
+      <p id="modeHint"></p>
+      <div class="sliders">
+        <label class="slider" for="size"><span>角色大小</span><input type="range" id="size" min="72" max="260" step="2"><output for="size"></output></label>
+        <div id="params"></div>
+      </div>
+      <div class="row split">
+        <label for="pointer">光标样式</label>
+        <select id="pointer"><option value="system">系统默认</option><option value="work">跟随作品</option><option value="amber">琥珀球</option><option value="crosshair">十字</option></select>
+      </div>
+      <div class="row">
+        <span>动画帧率</span>
+        <small id="cpu" hidden>兼容渲染 · 最高 30 fps</small>
+        <div class="segmented small" id="fps">
+          <button data-fps="30" title="降低资源占用">30 fps</button>
+          <button data-fps="60" title="更流畅的动画">60 fps</button>
+        </div>
+      </div>
+    </fieldset>
+    <button class="edit" id="editor" data-loaded>
+      <span class="symbol"><svg><use href="#i-spark"/></svg></span>
+      <span class="edit-copy"><b>编辑互动</b><small id="bindings"></small></span><svg><use href="#i-arrow"/></svg>
+    </button>
+  </section>
+</main>
+<footer>
+  <div id="status" role="status"></div>
+  <div class="toolbar">
+    <button id="folder" data-loaded class="subtle loaded" title="分别导出 model.glb 和 manifest.json"><svg><use href="#i-save"/></svg>导出文件夹</button>
+    <span class="divider loaded"></span>
+    <button id="quit" class="subtle"><svg><use href="#i-power"/></svg>退出</button>
+  </div>
+</footer>
+<dialog id="collection" aria-labelledby="libraryTitle">
+  <div class="row"><h2 id="libraryTitle">作品库</h2><button id="closeLibrary" class="subtle" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+  <p>切换作品会保留各自的互动设置。</p>
+  <div id="shelf"></div>
+  <div class="row"><button id="addWork"><svg><use href="#i-open"/></svg>导入作品</button><span id="libraryStatus" role="status"></span></div>
+</dialog>
+<div id="dropTarget" hidden>松开鼠标，导入作品</div>
+<aside id="toast" hidden role="alert"></aside>
+<script src="panel.js"></script></body></html>

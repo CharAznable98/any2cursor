@@ -1,0 +1,14 @@
+琴音努努模型制作源码
+
+日常使用请打开成品包中的 Kotone-Nunu.html 或 Kotone-Nunu.blend。
+此目录适合修改裁片、织物和动作后重新生成文件。
+图像由程序和三维几何生成，不需要参考照片作为贴图。
+
+1. 安装 Python 3.12 及 numpy、scipy、matplotlib，准备 C++17 编译器和 Node.js 22 或更新版本。
+2. 在 review 目录运行 npm ci，安装已锁定版本的编辑器依赖。
+3. 在 art/nunu 目录运行 bash make.sh models，新模型会出现在 examples 目录的 nunu 和 nunu-desktop 中。完成后可在 review 目录运行 npm test 核对规则示例和 SDK。
+4. 如需离线查看页，运行 bash make.sh preview。输出在 art/nunu/build 与 review/dist。
+5. 如需可编辑的原工程，准备 Blender 4.3.2，运行 bash make.sh blend。文件生成在 art/nunu/build/Kotone-Nunu.blend。
+6. 继续渲染静帧、录制转台或检查成品时，请参考 art/nunu/BUILD.md。
+
+源码包不重复存放成品包中的 Blender 工程、GLB、HTML、效果图和视频。仅重做模型时，可跳过第 2、4、5 步。

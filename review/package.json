@@ -1,0 +1,23 @@
+{
+  "name": "any2cursor-design-review",
+  "private": true,
+  "license": "SEE LICENSE IN ../LICENSE",
+  "type": "module",
+  "scripts": {
+    "test": "npm run build && tsc --strict --target ES2022 --module NodeNext --noEmit ../spec/ports.ts host-example.mts && node --test *.test.mjs",
+    "build": "node build.mjs",
+    "fixtures": "node fixtures.mjs",
+    "schema": "node write-schema.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "acorn": "8.19.2",
+    "ajv": "8.20.0",
+    "esbuild": "0.28.2",
+    "gltf-validator": "2.0.0-dev.3.10",
+    "three": "0.183.2",
+    "typescript": "5.9.3"
+  }
+}

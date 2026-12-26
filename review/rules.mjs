@@ -1,0 +1,237 @@
+import {signals,continuous,loops,priorityOf,defaults} from './events.mjs';
+import {compileScript} from './script.mjs';
+import {orbitConfig} from './orbit.mjs';
+import {contains} from './region.mjs';
+
+const OFF=0,LEVEL=1,PULSE=2;
+const cmp={'>=':(a,b)=>a>=b,'>':(a,b)=>a>b,'<=':(a,b)=>a<=b,'<':(a,b)=>a<b,
+  '==':(a,b)=>a===b,'!=':(a,b)=>a!==b};
+const bad=(path,message)=>{throw Object.assign(new Error(message),{path,code:'RULE'});};
+export function checkOrbit(options,path){
+  const o=orbitConfig(options);
+  if(o.minRadius>=o.maxRadius)bad(path+'/maxRadius','最大距离应大于最小距离。');
+  if(o.unit==='radius'&&o.maxRadius>50)bad(path+'/maxRadius','按半径计量时，上限为 50 倍。');
+  if(o.maxGapMs>o.withinMs)bad(path+'/maxGapMs','允许的中断时间不能超过统计窗口。');
+  return o;
+}
+
+// Guard the input before recursively validating a user-supplied condition tree.
+export function checkBudget(work){
+  if(!Array.isArray(work?.rules))return;
+  let nodes=0;
+  const stack=work.rules.map((value,i)=>({value,path:'/rules/'+i,depth:0}));
+  while(stack.length){
+    const {value,path,depth}=stack.pop();
+    if(value===null||typeof value!=='object')continue;
+    if(depth>24||++nodes>768)bad(path,'规则结构过深或过多，请拆分条件。');
+    for(const [key,v] of Object.entries(value))stack.push({value:v,path:path+'/'+key,depth:depth+1});
+  }
+}
+
+// A condition produces either a persistent level or an individual pulse. Children
+// are evaluated eagerly, so nested timers never depend on short-circuit ordering.
+export function compileProgram(work,history=new Map()){
+  const needs=new Set(),orbitSpecs=new Map();
+  const names=new Set();
+  let nodes=0,usesRegions=false;
+  const orbit=checkOrbit(work.recognition?.orbit,'/recognition/orbit');
+  const observe=(kind,key)=>{
+    if(kind==='event')needs.add(key);
+    if(kind==='metric'&&key==='orbitDegrees')needs.add('fastOrbit');
+    if(kind==='metric'&&key==='leftMs')needs.add('leftUp');
+    if(kind==='metric'&&key==='rightMs')needs.add('rightUp');
+    if(kind==='metric'&&key==='middleMs')needs.add('middleUp');
+    if(kind==='pressed')needs.add(key+'Up');
+  };
+  function build(c,path,watch,depth=0){
+    if(depth>8||++nodes>320)bad(path,'单个条件最多嵌套 8 层，整份作品最多使用 320 个条件节点。');
+    const child=(v,suffix)=>build(v,path+'/'+suffix,watch,depth+1);
+    if(c.event){
+      observe('event',c.event);
+      const result=continuous.has(c.event)?LEVEL:PULSE;
+      return f=>f.events.has(c.event)?result:OFF;
+    }
+    if(c.region){
+      usesRegions=true;
+      return f=>contains(c.region,f.metrics.offsetX,f.metrics.offsetY,f.size)?LEVEL:OFF;
+    }
+    if(c.metric){
+      observe('metric',c.metric);
+      const op=cmp[c.op];
+      return f=>Number.isFinite(f.metrics[c.metric])&&op(f.metrics[c.metric],c.value)?LEVEL:OFF;
+    }
+    if(c.pressed){
+      observe('pressed',c.pressed);
+      return f=>f.held.has(c.pressed)?LEVEL:OFF;
+    }
+    if(c.state)return f=>f.state===c.state?LEVEL:OFF;
+    if(c.orbit){
+      const options=checkOrbit(c.orbit,path+'/orbit');
+      const key=JSON.stringify(options);
+      if(!orbitSpecs.has(key))orbitSpecs.set(key,{event:'orbit#'+orbitSpecs.size,options});
+      if(orbitSpecs.size>16)bad(path,'每个作品最多可使用 16 组独立环绕条件。');
+      const id=orbitSpecs.get(key).event;
+      return f=>f.events.has(id)?PULSE:OFF;
+    }
+    if(c.script!==undefined){
+      const pulses=new Set();
+      let run;
+      try{
+        run=compileScript(c.script,(kind,key)=>{
+          observe(kind,key);
+          if(kind==='event'&&!continuous.has(key))pulses.add(key);
+        });
+      }catch(e){bad(path+'/script',e.message);}
+      if(run.pulseOnly)return f=>run(f)?PULSE:OFF;
+      return f=>{
+        if(!run(f))return OFF;
+        for(const p of pulses)if(f.events.has(p))return PULSE;
+        return LEVEL;
+      };
+    }
+    if(c.all||c.any){
+      const all=!!c.all;
+      const parts=(c.all??c.any).map((v,i)=>child(v,(all?'all/':'any/')+i));
+      return f=>{
+        let matched=all,pulse=false,level=false;
+        for(const read of parts){
+          const result=read(f);
+          if(result===PULSE)pulse=true;
+          if(result===LEVEL)level=true;
+          if(result&&!all)matched=true;
+          if(!result&&all)matched=false;
+        }
+        return matched?(all?(pulse?PULSE:LEVEL):(level?LEVEL:PULSE)):OFF;
+      };
+    }
+    if(c.not){
+      const read=child(c.not,'not');
+      return f=>read(f)?OFF:LEVEL;
+    }
+    if(c.hold){
+      if(isPulse(c.hold.when))bad(path+'/hold','持续时间需要配合持续条件，例如按住左键。');
+      const read=child(c.hold.when,'hold/when');
+      let since=null;
+      watch.push(at=>({kind:'hold',value:since===null?0:Math.min(at-since,c.hold.ms),total:c.hold.ms}));
+      return f=>{
+        if(read(f)!==LEVEL){since=null;return OFF;}
+        since??=f.atMs;
+        const due=since+c.hold.ms;
+        if(due<=f.atMs)return LEVEL;
+        f.next=Math.min(f.next,due);
+        return OFF;
+      };
+    }
+    if(c.count){
+      const read=edge(child(c.count.when,'count/when')),{times,withinMs}=c.count;
+      const hits=[];
+      watch.push(at=>({kind:'count',value:hits.filter(hit=>at-hit<=withinMs).length,total:times}));
+      return f=>{
+        if(!read(f))return OFF;
+        while(hits.length&&f.atMs-hits[0]>withinMs)hits.shift();
+        hits.push(f.atMs);
+        if(hits.length<times)return OFF;
+        hits.length=0;
+        return PULSE;
+      };
+    }
+    if(c.sequence){
+      const {steps,withinMs}=c.sequence;
+      const parts=steps.map((v,i)=>edge(child(v,'sequence/steps/'+i)));
+      // Keep the latest possible start for each matched prefix. A sample can
+      // advance only one step of a given sequence, even for repeated buttons.
+      const starts=parts.map(()=>-Infinity);
+      watch.push(at=>({kind:'sequence',value:starts.findLastIndex(hit=>at-hit<=withinMs)+1,total:parts.length}));
+      return f=>{
+        const hit=parts.map(read=>read(f));
+        for(let i=parts.length-1;i>=0;--i){
+          if(!hit[i])continue;
+          const start=i===0?f.atMs:starts[i-1];
+          if(f.atMs-start>withinMs)continue;
+          if(i===parts.length-1){starts.fill(-Infinity);return PULSE;}
+          starts[i]=start;
+        }
+        return OFF;
+      };
+    }
+    bad(path,'未知的触发条件。');
+  }
+  function edge(read){
+    let high=false;
+    return f=>{
+      const value=read(f);
+      const hit=value===PULSE||(value===LEVEL&&!high);
+      high=value===LEVEL;
+      return hit;
+    };
+  }
+  const compiled=[];
+  function add(rule,path,preset){
+    if(!preset){
+      if(names.has(rule.id)||Object.hasOwn(signals,rule.id)||rule.id.startsWith('orbit#'))
+        bad(path+'/id','规则名称重复或占用了预设名称。');
+      names.add(rule.id);
+      if(!rule.clip&&rule.play==='loop')bad(path+'/play','只切换状态的规则应使用单次触发。');
+      if(!rule.clip&&(rule.facing||rule.holdPosition))bad(path+'/clip','设置朝向或原地播放时需要选择一段动画。');
+      if(rule.holdPosition&&rule.play==='loop')bad(path+'/holdPosition','原地播放只适用于单次动作，避免循环时一直无法追上指针。');
+      if(rule.play==='loop'&&isPulse(rule.when))bad(path+'/play','瞬时条件只能触发单次动作。循环请用持续条件。');
+    }
+    const watch=[],reader=build(rule.when,path+'/when',watch);
+    if(rule.enabled===false)return;
+    const priority=rule.priority??defaults.priority;
+    compiled.push({rule,reader,watch,priority,preset,loop:rule.play==='loop',high:false,last:history.get(rule.id)??-Infinity,allowed:false,retry:false});
+  }
+  for(const [index,rule] of (work.rules??[]).entries()){
+    if(rule.enabled===false){
+      // Validate disabled rules without registering their input or timers.
+      const savedNeeds=[...needs],savedOrbits=[...orbitSpecs],savedRegions=usesRegions;
+      add(rule,'/rules/'+index,false);
+      usesRegions=savedRegions;
+      needs.clear();orbitSpecs.clear();
+      for(const key of savedNeeds)needs.add(key);
+      for(const [key,value] of savedOrbits)orbitSpecs.set(key,value);
+    }else add(rule,'/rules/'+index,false);
+  }
+  for(const [id,clip] of Object.entries(work.events)){
+    if(!clip)continue;
+    add({id,when:{event:id},clip,play:loops.has(id)?'loop':'once',priority:priorityOf(id),
+      cooldownMs:id==='fastOrbit'?work.recognition?.orbitCooldownMs:0},'/events/'+id,true);
+  }
+  compiled.sort((a,b)=>b.priority-a.priority);
+  function evaluate(frame){
+    let best=null;
+    for(const item of compiled){
+      const value=item.reader(frame);
+      const entered=value===PULSE||(value===LEVEL&&(!item.high||item.retry));
+      item.retry=false;
+      item.high=value===LEVEL;
+      if(!value){item.allowed=false;continue;}
+      if(entered)item.allowed=frame.atMs-item.last>=(item.rule.cooldownMs??0);
+      if(!item.allowed||(!entered&&!item.loop)||best)continue;
+      best={item,entered,persistent:value===LEVEL};
+    }
+    return best;
+  }
+  function status(at){
+    return compiled.filter(item=>!item.preset).map(item=>({
+      id:item.rule.id,held:item.high,waiting:item.retry,
+      cooldownLeftMs:Math.max(0,item.last+(item.rule.cooldownMs??0)-at),
+      progress:item.watch.map(read=>read(at))
+    }));
+  }
+  return {needs,orbitSpecs:[...orbitSpecs.values()],orbit,usesRegions,evaluate,status};
+}
+
+// A timer over a momentary button edge would never elapse. Call this from
+// semantic validation as well as the visual editor.
+export function isPulse(c){
+  if(c.event)return !continuous.has(c.event);
+  if(c.orbit||c.count||c.sequence)return true;
+  if(c.script!==undefined){
+    // The compiler below supplies the full field path for invalid source.
+    try{return compileScript(c.script).pulseOnly;}catch{return false;}
+  }
+  if(c.all)return c.all.some(isPulse);
+  if(c.any)return c.any.every(isPulse);
+  return false;
+}

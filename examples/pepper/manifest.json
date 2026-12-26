@@ -1,0 +1,89 @@
+{
+  "title": "胡椒",
+  "model": "model.glb",
+  "position": {
+    "mode": "fixed",
+    "x": 0.5,
+    "y": 0.5
+  },
+  "events": {
+    "idle": "breathe",
+    "inactive": "nap",
+    "wake": "stretch",
+    "rightUp": "shake",
+    "middleDown": "swat",
+    "fastOrbit": "dizzy",
+    "leftClick": "tilt",
+    "leftDoubleClick": "swat",
+    "leftLongPress": "stretch",
+    "dragStart": "brake",
+    "drag": "trot",
+    "dragEnd": "shake",
+    "wheelUp": "stretch",
+    "wheelDown": "brake"
+  },
+  "recognition": {
+    "orbit": {
+      "degrees": 720,
+      "withinMs": 2400,
+      "minRadius": 0.5,
+      "maxRadius": 2,
+      "unit": "radius",
+      "direction": "either"
+    }
+  },
+  "initialState": "平静",
+  "rules": [
+    {
+      "id": "靠近轻拍",
+      "when": {
+        "all": [
+          {
+            "event": "leftDown"
+          },
+          {
+            "metric": "distance",
+            "op": "<=",
+            "value": 50
+          }
+        ]
+      },
+      "clip": "swat",
+      "priority": 60,
+      "cooldownMs": 500
+    },
+    {
+      "id": "三次中键",
+      "when": {
+        "count": {
+          "times": 3,
+          "withinMs": 1500,
+          "when": {
+            "event": "middleDown"
+          }
+        }
+      },
+      "clip": "stretch",
+      "setState": "兴奋",
+      "priority": 65
+    },
+    {
+      "id": "平静下来",
+      "when": {
+        "all": [
+          {
+            "state": "兴奋"
+          },
+          {
+            "metric": "stateMs",
+            "op": ">=",
+            "value": 3000
+          }
+        ]
+      },
+      "setState": "平静",
+      "clip": "tilt",
+      "priority": 45
+    }
+  ]
+}

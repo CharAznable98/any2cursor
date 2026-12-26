@@ -1,0 +1,7 @@
+* text=auto
+LICENSE -text
+*.sh text eol=lf
+*.png binary
+*.gif binary
+*.glb binary
+*.blend binary
