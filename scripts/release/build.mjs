@@ -4,7 +4,7 @@ import {root,run} from '../../desktop/build/targets.mjs';
 import {releaseVersion} from '../../desktop/build/version.mjs';
 import {apps,works,sums,staging,describeArchives,checksums} from './assets.mjs';
 
-const {tag}=releaseVersion(process.argv[2]);
+const tag=releaseVersion(process.argv[2]);
 process.env.A2C_RELEASE_TAG=tag;
 run(process.execPath,['build/package.mjs','--all']);
 run(process.execPath,['build/verify.mjs','--all']);

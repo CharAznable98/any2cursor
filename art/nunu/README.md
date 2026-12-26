@@ -2,7 +2,7 @@
 
 ![琴音努努的正面、侧面与背面](Kotone-Nunu-views.png)
 
-[在下载页选择琴音努努](https://github.com/CharAznable98/any2cursor/releases) · [使用 Any2Cursor](../../desktop/README.md)
+[下载琴音努努作品包](https://github.com/CharAznable98/any2cursor/releases/latest/download/Kotone-Nunu-Cursor.zip) · [使用 Any2Cursor](../../desktop/README.md)
 
 将下载好的 `Kotone-Nunu-Cursor.zip` 拖到 Any2Cursor 控制面板。鼠标移到面板外，琴音努努就会跟上来。
 

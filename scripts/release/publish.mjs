@@ -52,7 +52,7 @@ function matches(asset,expected){
 }
 
 export async function publish({repo,tag,commit,dir=staging,createTag=false},request){
-  const {version,prerelease}=releaseVersion(tag);
+  const version=releaseVersion(tag);
   const assets=await verifyAssets(dir);
   const existing=await findRelease(request,tag);
   if(existing&&!existing.draft){
@@ -69,7 +69,7 @@ export async function publish({repo,tag,commit,dir=staging,createTag=false},requ
   await checkTag(request,tag,commit);
   const template=await readFile(new URL('notes.md',import.meta.url),'utf8');
   const fields={
-    tag_name:tag,target_commitish:commit,prerelease,
+    tag_name:tag,target_commitish:commit,prerelease:false,
     name:existing?.name||'Any2Cursor '+version,
     body:existing?.body||template.replaceAll('{{repository}}',repo).replaceAll('{{tag}}',tag)
   };
@@ -97,9 +97,9 @@ export async function publish({repo,tag,commit,dir=staging,createTag=false},requ
   await checkTag(request,tag,commit);
   const release=await request('PATCH',path,{
     ...fields,name:latest.name||fields.name,body:latest.body||fields.body,
-    draft:false,make_latest:prerelease?'false':'legacy'
+    draft:false,make_latest:'legacy'
   });
-  assert.ok(!release.draft&&release.prerelease===prerelease&&release.tag_name===tag,'发布状态异常');
+  assert.ok(!release.draft&&release.prerelease===false&&release.tag_name===tag,'发布状态异常');
   return release;
 }
 

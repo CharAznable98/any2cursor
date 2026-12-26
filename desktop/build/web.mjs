@@ -10,7 +10,7 @@ const test=process.argv.includes('--x11-test');
 const here='out/app',review=resolve('../review');
 const pkg=JSON.parse(await readFile('package.json','utf8'));
 const {productName:name,description,author}=pkg;
-const {version}=buildVersion(pkg);
+const version=buildVersion(pkg);
 run(process.execPath,['build.mjs','--desktop'],{cwd:review});
 await rm(here,{force:true,recursive:true});
 await mkdir(here,{recursive:true});

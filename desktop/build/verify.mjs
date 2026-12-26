@@ -13,7 +13,7 @@ import {buildVersion} from './version.mjs';
 import {macIntegrity} from './integrity.mjs';
 
 process.chdir(root);
-const {version,platformVersion}=buildVersion(JSON.parse(await readFile('package.json')));
+const version=buildVersion(JSON.parse(await readFile('package.json')));
 const pageHash=(data,algorithm='sha256')=>createHash(algorithm).update(data).digest();
 async function hashFile(path){
   const hash=createHash('sha256');
@@ -83,8 +83,8 @@ async function verifyMac(app,arch){
   const plistData=plist.parse(await readFile(join(base,'Info.plist'),'utf8'));
   assert.equal(plistData.CFBundleIdentifier,'studio.any2cursor.desktop');
   assert.equal(plistData.CFBundleExecutable,'Any2Cursor');
-  assert.equal(plistData.CFBundleShortVersionString,platformVersion);
-  assert.equal(plistData.CFBundleVersion,platformVersion);
+  assert.equal(plistData.CFBundleShortVersionString,version);
+  assert.equal(plistData.CFBundleVersion,version);
   assert.ok((await stat(join(base,'Resources',plistData.CFBundleIconFile))).size>0);
   const seals=plist.parse(await readFile(join(base,'_CodeSignature/CodeResources'),'utf8')).files2;
   for(const resource of ['Resources/A2CMouse.node','Resources/app.asar']){
