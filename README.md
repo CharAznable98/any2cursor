@@ -8,7 +8,9 @@
 
 **[下载最新正式版](https://github.com/CharAznable98/any2cursor/releases/latest)** · [历史版本](https://github.com/CharAznable98/any2cursor/releases)
 
-第一次使用，请在同一个版本下选**一个应用包和一个作品包**。Windows 和 Mac 可以共用作品。
+第一次使用，请在同一个版本下选**一个应用包和一个作品包**。每个应用包下载、解压后都不超过 5 MB。单独下载的作品可在 Windows 和 Mac 上共用。
+
+Windows 需要 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)，大多数电脑已预装。Mac 使用系统自带的 WebKit。
 
 | 你的电脑 | 应用包 |
 | --- | --- |
@@ -43,6 +45,8 @@ Windows 应用没有发布者签名，Mac 应用使用临时签名且未经 Appl
 | 按右键 | 出右拳 |
 | 按一下滚轮（中键） | 挥手打招呼 |
 | 松开按键，2.4 秒内同向围着她转两圈 | 转晕 |
+
+调大琴音努努时，她会自动停得远一点，给指针留出位置。可以在「跟随」里调整「最小停距」。
 
 如果她总追着鼠标跑，让你绕不成圈，可以先把「移动方式」改成「固定」。
 

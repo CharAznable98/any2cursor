@@ -41,6 +41,26 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 240
+            },
+            "clearance": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ratio": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 0.8
+                },
+                "margin": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 32
+                }
+              },
+              "required": [
+                "ratio",
+                "margin"
+              ]
             }
           },
           "required": [
@@ -400,6 +420,9 @@
                 "radiusRatio",
                 "offsetX",
                 "offsetY",
+                "chaseLag",
+                "chaseTravel",
+                "actorSpeed",
                 "x",
                 "y",
                 "dx",
@@ -666,6 +689,32 @@
         "holdPosition": {
           "type": "boolean"
         },
+        "stride": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "length": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 20
+            },
+            "minRate": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 1
+            },
+            "maxRate": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 4
+            }
+          },
+          "required": [
+            "length",
+            "minRate",
+            "maxRate"
+          ]
+        },
         "priority": {
           "type": "integer",
           "minimum": 0,
@@ -695,7 +744,20 @@
             "setState"
           ]
         }
-      ]
+      ],
+      "dependentSchemas": {
+        "stride": {
+          "required": [
+            "clip",
+            "play"
+          ],
+          "properties": {
+            "play": {
+              "const": "loop"
+            }
+          }
+        }
+      }
     }
   }
 }

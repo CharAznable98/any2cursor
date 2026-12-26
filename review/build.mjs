@@ -12,7 +12,7 @@ await mkdir('dist',{recursive:true});
 await writeFile('dist/validate.cjs',standalone(ajv,schema));
 if(process.argv.includes('--validator'))process.exit(0);
 
-const {outputFiles}=await build({entryPoints:['ui.mjs'],bundle:true,write:false,
+const {outputFiles}=await build({absWorkingDir:process.cwd(),entryPoints:['ui.mjs'],bundle:true,write:false,
   define:{__A2C_DESKTOP__:String(desktop)},
   minify:true,platform:'browser',format:'iife',target:'es2022',legalComments:'inline'});
 let license='';
@@ -63,7 +63,7 @@ if(desktop&&!process.argv.includes('--engine'))process.exit(0);
 // Standalone runtime for JS/TS hosts. Bundle the same rules and schema, excluding the 3D editor.
 await mkdir('dist/engine',{recursive:true});
 await copyFile('../LICENSE','dist/engine/LICENSE');
-await build({entryPoints:['sdk.mjs'],bundle:true,outfile:'dist/engine/any2cursor.mjs',
+await build({absWorkingDir:process.cwd(),entryPoints:['sdk.mjs'],bundle:true,outfile:'dist/engine/any2cursor.mjs',
   minify:true,platform:'neutral',mainFields:['module','main'],format:'esm',target:'es2022',legalComments:'inline'});
 await writeFile('dist/engine/any2cursor.d.mts',await readFile('../spec/ports.ts'));
 let runtimeLicenses='';

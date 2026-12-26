@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
-import {open,readFile,readlink,readdir,stat} from 'node:fs/promises';
+import {open,readFile,readdir,stat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {join,resolve,relative} from 'node:path';
 import {createHash} from 'node:crypto';
 import {crc32} from 'node:zlib';
 import {openPromise} from 'yauzl';
-import {extractFile,listPackage,getRawHeader} from '@electron/asar';
-import {getCurrentFuseWire,FuseState,FuseV1Options as fuse} from '@electron/fuses';
 import plist from 'plist';
 import {targets,root,appZip} from './targets.mjs';
 import {buildVersion} from './version.mjs';
-import {macIntegrity} from './integrity.mjs';
+import {enforceBudget,macImages,webFiles} from './budget.mjs';
+import {resources} from './integrity.mjs';
+import {loaderHashes} from './webview2.mjs';
 
 process.chdir(root);
 const version=buildVersion(JSON.parse(await readFile('package.json')));
@@ -78,7 +78,6 @@ async function machO(file,arch){
   assert.ok(directories>0,file);
 }
 async function verifyMac(app,arch){
-  await macIntegrity(app);
   const base=join(app,'Contents');
   const plistData=plist.parse(await readFile(join(base,'Info.plist'),'utf8'));
   assert.equal(plistData.CFBundleIdentifier,'studio.any2cursor.desktop');
@@ -87,65 +86,43 @@ async function verifyMac(app,arch){
   assert.equal(plistData.CFBundleVersion,version);
   assert.ok((await stat(join(base,'Resources',plistData.CFBundleIconFile))).size>0);
   const seals=plist.parse(await readFile(join(base,'_CodeSignature/CodeResources'),'utf8')).files2;
-  for(const resource of ['Resources/A2CMouse.node','Resources/app.asar']){
-    assert.ok(seals[resource].hash2.equals(pageHash(await readFile(join(base,resource)))),resource);
+  for await(const file of walk(join(base,'Resources'))){
+    const resource=relative(base,file).replaceAll('\\','/');
+    assert.ok(seals[resource]?.hash2.equals(pageHash(await readFile(file))),'Missing resource seal '+resource);
   }
-  let signed=0;
-  for await(const file of walk(base)){
-    if((await first(file)).readUInt32LE(0)===0xfeedfacf){
-      await machO(file,arch);signed++;
-    }
-  }
-  assert.ok(signed>=10);
-  const native=await readFile(join(base,'Resources/A2CMouse.node'));
-  assert.ok(native.includes('_napi_register_module_v1')&&native.includes('addGlobalMonitorForEventsMatchingMask'));
-  console.log('Verified',signed,'signed Mach-O files including Node-API input bridge');
+  const binary=join(base,'MacOS','Any2Cursor');
+  await machO(binary,arch);
+  const data=await readFile(binary);
+  for(const imported of ['AppKit.framework','WebKit.framework','addGlobalMonitorForEventsMatchingMask','setIgnoresMouseEvents:'])
+    assert.ok(data.includes(imported),imported);
 }
-
-async function verifyArchive(appDir,mac){
-  const folder=mac?join(appDir,'Contents/Resources'):join(appDir,'resources');
-  const path=join(folder,'app.asar');
-  const files=listPackage(path).map(name=>name.replaceAll('\\','/'));
-  for(const f of ['main.cjs','panel.js','overlay.js','validator.cjs','editor.js','editor.html','panel.html',
-    'editor-preload.cjs','panel-preload.cjs','overlay-preload.cjs','THIRD-PARTY-NOTICES.txt']){
-    assert.ok(files.includes('/'+f),f);
+async function verifyUI(dir,mac){
+  const ui=join(dir,mac?'Any2Cursor.app/Contents/Resources/ui':'ui');
+  const all=await readdir(ui,{recursive:true});
+  const allowed=[...webFiles,'images',...(mac?macImages.map(name=>'images/'+name):[])];
+  assert.deepEqual(all.map(x=>x.replaceAll('\\','/')).sort(),allowed.sort());
+  for(const name of webFiles){
+    const bytes=await readFile(join(ui,name));
+    assert.deepEqual(bytes,await readFile(join('out/app',name)));
+    assert.ok(!bytes.includes('Z2xURgIAAA')&&!bytes.includes('dataset.frame=')&&!bytes.includes('require("electron")'),name);
   }
-  const metadata=JSON.parse(extractFile(path,'package.json'));
-  assert.equal(metadata.main,'main.cjs');
-  assert.equal(metadata.version,version);
-  assert.equal(metadata.license,'SEE LICENSE IN LICENSE');
-  assert.deepEqual(extractFile(path,'LICENSE'),await readFile('../LICENSE'));
-  assert.ok(!extractFile(path,'main.cjs').includes('x11-input.py'));
-  assert.ok(!files.some(x=>/node_modules|test-runs|\/tests\/|\/examples\/|\.(glb|gltf|zip)$|\/manifest\.json$/i.test(x)));
-  const editor=extractFile(path,'editor.html').toString();
-  assert.ok(editor.includes("script-src 'self'")&&editor.includes('<script src="editor.js"></script>'));
-  assert.ok(editor.includes('id="sendDesktop"')&&!editor.includes('data-demo=')&&!editor.includes('<script>'));
-  const {header}=getRawHeader(path);
-  function check(node,prefix){
-    for(const [name,file] of Object.entries(node.files)){
-      if(file.files)check(file,prefix+name+'/');
-      else{
-        const data=extractFile(path,prefix+name);
-        // GLB 2 magic at the beginning of a raw buffer or base64 payload.
-        assert.ok(!data.includes(Buffer.from([103,108,84,70,2,0,0,0]))&&!data.includes('Z2xURgIAAA'),
-          'Embedded model found in '+prefix+name);
-        assert.equal(file.integrity.algorithm,'SHA256');
-        assert.equal(pageHash(data).toString('hex'),file.integrity.hash,prefix+name);
-      }
-    }
+  for(const page of ['panel','overlay']){
+    const html=await readFile(join(ui,page+'.html'),'utf8');
+    for(const [,path] of html.matchAll(/(?:src|href)="([^"]+)"/g))
+      assert.ok(path.startsWith('#')||webFiles.includes(path),'Unpackaged UI asset '+path);
+    assert.ok(html.includes("default-src 'none'")&&html.includes("script-src 'self'")&&
+      html.includes('<script src="app.js"></script>'),page);
   }
-  check(header,'');
-  return hashFile(path);
 }
 
 async function verifyZip(path,base){
   const archive=await openPromise(path);
   const seen=new Set();
-  let bytes=0,links=0;
+  let bytes=0;
   for await(const entry of archive.eachEntry()){
     const name=entry.fileName;
     assert.ok(!seen.has(name)&&!name.split('/').includes('..')&&!name.startsWith('/'),name);
-    assert.ok(!/\.(glb|gltf|zip)$|(^|\/)manifest\.json$/i.test(name),'Unexpected work outside ASAR '+name);
+    assert.ok(!/\.(glb|gltf|zip)$|(^|\/)manifest\.json$/i.test(name),'Unexpected embedded work '+name);
     seen.add(name);
     if(name.endsWith('/'))continue;
     const stream=await archive.openReadStreamPromise(entry);
@@ -155,27 +132,20 @@ async function verifyZip(path,base){
     assert.equal(crc,entry.crc32,name);
     const mode=entry.externalFileAttributes>>>16;
     const where=join(base,name);
-    if((mode&0o170000)===0o120000){
-      links++;
-      const target=await readlink(where);
-      assert.equal(hash.digest('hex'),pageHash(target).toString('hex'));
-      await stat(where);
-    }else{
-      assert.equal(hash.digest('hex'),await hashFile(where),name);
-      if(name.includes('Contents/MacOS/'))assert.ok(mode&0o111,'Missing executable bit '+name);
-    }
+    assert.equal(mode&0o170000,0o100000,name);
+    assert.equal(hash.digest('hex'),await hashFile(where),name);
+    if(name.includes('Contents/MacOS/'))assert.ok(mode&0o111,'Missing executable bit '+name);
   }
   for await(const file of walk(base))assert.ok(seen.has(relative(base,file).replaceAll('\\','/')),file);
-  if(base.includes('darwin'))assert.ok(links>0);
-  assert.ok(seen.has('开始使用.txt'));
-  for(const name of ['LICENSE','Any2Cursor-LICENSE.txt','THIRD-PARTY-NOTICES.txt'])assert.ok(seen.has(name),name);
+  for(const name of ['开始使用.txt','Any2Cursor-LICENSE.txt','THIRD-PARTY-NOTICES.txt'])assert.ok(seen.has(name),name);
   assert.deepEqual(await readFile(join(base,'Any2Cursor-LICENSE.txt')),await readFile('../LICENSE'));
   assert.deepEqual(await readFile(join(base,'THIRD-PARTY-NOTICES.txt')),await readFile('out/app/THIRD-PARTY-NOTICES.txt'));
-  console.log('Verified ZIP contents,',seen.size,'entries,',links,'links,',Math.round(bytes/1048576),'MiB extracted');
+  const size=(await stat(path)).size;
+  enforceBudget(path,size);enforceBudget(path,bytes);
+  console.log('Verified',seen.size,'ZIP entries,',size,'bytes,',bytes,'bytes extracted');
 }
 
 const sums=await readFile('release/SHA256SUMS.txt','utf8');
-let common;
 for(const target of targets()){
   const [platform,arch]=target.split('-'),mac=platform==='darwin';
   const dir=resolve('out/bundles/Any2Cursor-'+target);
@@ -184,19 +154,18 @@ for(const target of targets()){
   const binary=join(dir,'Any2Cursor'+(mac?'.app':'.exe'));
   console.log('Checking',file);
   assert.ok(sums.split('\n').includes(await hashFile(archive)+'  '+file),'Checksum mismatch');
-  const wire=await getCurrentFuseWire(binary);
-  for(const bit of [fuse.RunAsNode,fuse.EnableNodeOptionsEnvironmentVariable,fuse.EnableNodeCliInspectArguments])
-    assert.equal(wire[bit],FuseState.DISABLE);
-  for(const bit of [fuse.OnlyLoadAppFromAsar,fuse.EnableEmbeddedAsarIntegrityValidation])
-    assert.equal(wire[bit],FuseState.ENABLE);
   if(mac)await verifyMac(binary,arch);
-  else {
+  else{
     await verifyPE(binary,arch);
-    await verifyPE(join(dir,'resources/A2CMouse.exe'),arch);
+    await verifyPE(join(dir,'A2CMouse.exe'),arch);
+    await verifyPE(join(dir,'WebView2Loader.dll'),arch);
+    assert.equal(await hashFile(join(dir,'WebView2Loader.dll')),loaderHashes[arch]);
+    assert.ok((await stat(join(dir,'WebView2-LICENSE.txt'))).size>0);
+    const exe=await readFile(binary);
+    for(const path of resources)assert.ok(exe.includes(pageHash(await readFile(join(dir,path)))),'Missing resource digest '+path);
+    assert.ok(exe.includes('CreateCoreWebView2EnvironmentWithOptions')&&exe.includes(Buffer.from(version,'utf16le')));
+    assert.equal(exe.readUInt16LE(exe.readUInt32LE(60)+24+68),2,'Windows GUI subsystem');
   }
-  const hash=await verifyArchive(mac?binary:dir,mac);
-  if(common)assert.equal(hash,common,'All targets must share the same ASAR');
-  common=hash;
+  await verifyUI(dir,mac);
   await verifyZip(archive,dir);
 }
-console.log('Verified application bundle SHA256',common);

@@ -1,6 +1,6 @@
 // Platform-neutral bridge. The native host owns event collection, overlay windows
 // and cursor ownership. This module only converts coordinates and selects frames.
-import {nextYaw} from './behavior.mjs';
+import {nextYaw,followDistance} from './behavior.mjs';
 import {requireRule} from './work.mjs';
 const finite=Number.isFinite;
 const validPoint=p=>finite(p?.x)&&finite(p?.y);
@@ -9,6 +9,12 @@ function validDisplay(d){
 }
 const same=(a,b)=>a?.id===b.id&&a.width===b.width&&a.height===b.height;
 const point=p=>({x:p.x,y:p.y});
+export function initialPoint(position,home,pointer,radius){
+  if(position.mode!=='follow')return point(pointer);
+  const dir=pointer.x>home.width/2?-1:1;
+  const inside=(v,side)=>side<2*radius?side/2:Math.max(radius,Math.min(side-radius,v));
+  return {x:inside(pointer.x+followDistance(position,2*radius)*dir,home.width),y:inside(pointer.y,home.height)};
+}
 const display=d=>({id:d.id,width:d.width,height:d.height});
 const assertInput=(ok,path)=>requireRule(ok,'INPUT',path,'请检查输入坐标、屏幕、时间或事件顺序。');
 export function windowsPoint(p,origin,scale){
@@ -56,7 +62,8 @@ export function makeSession(player,position,home,radius,startMs,origin){
     pointer=point(e.point);
     if(position.mode!=='fixed'&&!same(screen,pointerScreen)){
       screen=pointerScreen;
-      center=point(pointer);lastFrame=e.atMs;yaw=0;
+      center=position.clearance?initialPoint(position,screen,pointer,radius):point(pointer);
+      lastFrame=e.atMs;yaw=0;
     }else if(position.mode==='fixed'&&screen.id===pointerScreen.id&&!same(screen,pointerScreen)){
       screen=pointerScreen;center=initial();
     }
@@ -66,7 +73,7 @@ export function makeSession(player,position,home,radius,startMs,origin){
   function frame(at){
     time(at);
     const elapsed=at-lastFrame;
-    if(pointer)center=player.travel(at,center,pointer,screen,elapsed);
+    if(pointer)center=player.travel(at,center,pointer,screen,elapsed,2*radius);
     lastFrame=clock=at;
     const playback=player.tick(at,{point:pointer??undefined,target:target()});
     yaw=nextYaw(yaw,playback,center,same(pointerScreen,screen)?pointer:null,elapsed);

@@ -178,7 +178,7 @@ function orbitForm(o,key){
 function describeOutcome(rule){
   return [rule.clip?(rule.play==='loop'?'循环 ':'播放 ')+rule.clip:'',
     rule.facing==='pointer'?'朝向指针':rule.facing==='heading'?'保持当前朝向':rule.facing==='mirror'?'按方向镜像':'',
-    rule.holdPosition?'原地播放':'',rule.setState?'切到「'+rule.setState+'」':''].filter(Boolean).join(' · ');
+    rule.holdPosition?'原地播放':'',rule.stride?'随步速调整':'',rule.setState?'切到「'+rule.setState+'」':''].filter(Boolean).join(' · ');
 }
 export function setupStudio({get,commit,solo}){
   const dialog=el('editDialog'),body=el('editBody'),extra=el('extraActions');
@@ -261,6 +261,7 @@ export function setupStudio({get,commit,solo}){
       if(rule.setState)rule.setState=rule.setState.trim();
       if(!rule.clip)delete rule.facing;
       if(!rule.clip||rule.play==='loop')delete rule.holdPosition;
+      if(!rule.clip||rule.play!=='loop')delete rule.stride;
       (next.rules??=[])[index<0?rules.length:index]=rule;
       transact(next);
     }
@@ -347,9 +348,23 @@ export function setupStudio({get,commit,solo}){
         }));
       const clipChoice=choice('ruleClip','播放动画',rule,'clip',clips,'');
       const playChoice=choice('rulePlay','播放方式',rule,'play',{once:'单次',loop:'条件成立时循环'},'once');
+      const stride=box('');
+      const cadence=label('跟随时的步频',select('ruleCadence',{'':'固定原速',stride:'随角色速度调整'},
+        rule.stride?'stride':'',value=>{
+          if(value)rule.stride={length:1.75,minRate:.75,maxRate:1.35};
+          else delete rule.stride;
+          refreshTravel();
+        }));
       function refreshTravel(){
         facing.hidden=!rule.clip;
         travel.hidden=!rule.clip||rule.play==='loop';
+        cadence.hidden=!rule.clip||rule.play!=='loop';
+        stride.replaceChildren();
+        if(!cadence.hidden&&rule.stride)stride.append(grid(
+          field('strideLength','每周期移动几个身长',rule.stride,'length',{min:.05,max:20,step:'any'}),
+          field('strideMin','最低倍率',rule.stride,'minRate',{min:.1,max:1,step:'any'}),
+          field('strideMax','最高倍率',rule.stride,'maxRate',{min:1,max:4,step:'any'})),
+          hint('身长按显示尺寸计算。只在跟随模式调整循环速度，单次动作保持原速。'));
       }
       clipChoice.addEventListener('change',refreshTravel);
       playChoice.addEventListener('change',refreshTravel);
@@ -357,7 +372,7 @@ export function setupStudio({get,commit,solo}){
       body.append(conditionForm(rule.when,c=>rule.when=c,'when'),heading('满足条件后'),
         grid(clipChoice,playChoice,
           field('ruleState','切换到状态 · 可选',rule,'setState',{optional:true})),
-        grid(facing,travel),
+        grid(facing,travel,cadence),stride,
         hint('数值越大越优先。预设按键为 40，滚轮为 30。空白状态表示不切换。'));
       body.scrollTop=scroll;
     }

@@ -209,8 +209,10 @@ MyWork/
 | position.mode | 额外字段 | 规则 |
 |---|---|---|
 | attach 绑定 | 无 | 模型锚点与指针热点重合，不修改点击位置 |
-| follow 跟随 | speed 整数 60–2400 DIP/s，distance 整数 0–240 DIP | 每步沿当前位置到热点前进 min(speed × dt, max(0, 距离 − distance))。dt 为秒，单步最多 50 ms。进入距离内停止，不主动后退。单次动作可用 `holdPosition` 暂停位移，见[规则字段](06-rules.md) |
+| follow 跟随 | speed 整数 60–2400 DIP/s，distance 整数 0–240 DIP，可选 clearance | 每步沿当前位置到热点前进 min(speed × dt, max(0, 距离 − 实际停距))。dt 为秒，单步最多 50 ms。进入距离内停止，不主动后退。单次动作可用 `holdPosition` 暂停位移，见[规则字段](06-rules.md) |
 | fixed 固定 | x、y 各在 0 到 1 之间 | 左上角为原点，应用到当前宿主指定的屏幕或预览区。0.5、0.5 为居中 |
+
+省略 `position.clearance` 时，实际停距等于 `distance`。要让大角色离指针远一点，可在跟随设置中增加 `"clearance": {"ratio": 0.54, "margin": 6}`。两项必须齐全。`ratio` 为 0–0.8，`margin` 为 0–32 的整数，单位 DIP。设静止参考框边长为 S，实际停距取 `max(distance, ceil(S × ratio + margin))`。琴音努努的 `distance` 为 62，尺寸 96、144、192、260 DIP 分别对应停距 62、84、110、147 DIP。手动把指针移进停距仍可点中角色。对其他作品，应结合自定义点击范围选择比例。
 
 光标为可选字段 cursor，省略保留系统样式。用宿主白名单预设 ID，评审页提供 system、crosshair 和 amber。ID 仅为标识，不允许运行代码、传入 URL 或影响动画语义。未知样式应提示用户，预览保留原字段。桌面不能用双光标冒充换肤成功。
 

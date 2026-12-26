@@ -4,7 +4,8 @@
   "position": {
     "mode": "follow",
     "speed": 600,
-    "distance": 62
+    "distance": 62,
+    "clearance": { "ratio": 0.54, "margin": 6 }
   },
   "clipLabels": {
     "idle": "待机",
@@ -29,9 +30,15 @@
   "rules": [
     {
       "id": "追着跑",
-      "when": { "event": "chasing" },
+      "when": {
+        "all": [
+          { "event": "chasing" },
+          { "metric": "chaseTravel", "op": ">=", "value": 2 }
+        ]
+      },
       "clip": "follow",
       "play": "loop",
+      "stride": { "length": 1.75, "minRate": 0.75, "maxRate": 1.35 },
       "facing": "pointer",
       "priority": 4
     },
@@ -40,7 +47,7 @@
       "when": {
         "all": [
           { "hold": { "ms": 520, "when": { "event": "freeChase" } } },
-          { "metric": "distance", "op": ">=", "value": 320 }
+          { "metric": "chaseLag", "op": ">=", "value": 258 }
         ]
       },
       "clip": "fall",
@@ -49,6 +56,21 @@
       "holdPosition": true,
       "priority": 32,
       "cooldownMs": 18000
+    },
+    {
+      "id": "看向指针",
+      "when": {
+        "all": [
+          { "event": "move" },
+          { "metric": "chaseLag", "op": "==", "value": 0 },
+          { "metric": "speed", "op": ">", "value": 0 },
+          { "metric": "distance", "op": ">=", "value": 4 }
+        ]
+      },
+      "clip": "idle",
+      "play": "loop",
+      "facing": "pointer",
+      "priority": 1
     },
     {
       "id": "点黄衫抱币",
@@ -78,7 +100,8 @@
     }
   ],
   "recognition": {
-    "chaseGapMs": 112,
+    "stopAfterMs": 180,
+    "chaseGapMs": 180,
     "orbit": {
       "degrees": 720,
       "withinMs": 2400

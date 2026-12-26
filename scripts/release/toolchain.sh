@@ -17,11 +17,3 @@ signer=apple-codesign-0.29.0-x86_64-unknown-linux-musl
 download "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/$signer.tar.gz" \
   "$signer.tar.gz" dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
 tar -xzf "$out/$signer.tar.gz" -C "$out" --strip-components=1 "$signer/rcodesign"
-
-version=$(node -p "require('./desktop/package.json').devDependencies.electron")
-targets=$(node --input-type=module -e "import {all} from './desktop/build/targets.mjs'; console.log(all.join('\n'))")
-while IFS= read -r target; do
-  file="electron-v$version-$target.zip"
-  hash=$(jq -er --arg name "$file" '.[$name]' desktop/node_modules/electron/checksums.json)
-  download "https://github.com/electron/electron/releases/download/v$version/$file" "$file" "$hash"
-done <<<"$targets"

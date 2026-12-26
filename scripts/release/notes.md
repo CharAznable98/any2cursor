@@ -7,6 +7,8 @@
 | Windows 10 / 11 | [Intel 或 AMD（x64）](https://github.com/{{repository}}/releases/download/{{tag}}/Any2Cursor-Windows-x64.zip) · [ARM64](https://github.com/{{repository}}/releases/download/{{tag}}/Any2Cursor-Windows-arm64.zip) |
 | macOS 13 及以上 | [Apple 芯片](https://github.com/{{repository}}/releases/download/{{tag}}/Any2Cursor-macOS-arm64.zip) · [Intel](https://github.com/{{repository}}/releases/download/{{tag}}/Any2Cursor-macOS-x64.zip) |
 
+应用包下载和解压后均不超过 5 MB。Windows 需要 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)，大多数电脑已预装。Mac 使用系统自带的 WebKit。
+
 **签名提示**　Windows 应用没有发布者签名，SmartScreen 可能显示警告。Mac 应用采用临时签名，未经 Apple 公证，Gatekeeper 可能阻止启动。请保留系统安全保护。
 
 ## 再选一个作品

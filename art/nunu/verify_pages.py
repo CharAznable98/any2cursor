@@ -90,6 +90,16 @@ def inspect_editor(browser):
     compact=root/'examples/nunu-desktop'
     assert json.loads(page.locator('#manifest').text_content())==json.loads((compact/'manifest.json').read_text())
     snapshot(page,'nunu-studio')
+    assert page.locator('#position-clearance').is_checked()
+    assert page.locator('#position-ratio').input_value()=='54'
+    assert page.locator('#position-margin').input_value()=='6'
+    page.locator('[aria-label=编辑追着跑]').click()
+    assert page.locator('#ruleCadence').input_value()=='stride'
+    assert float(page.locator('#strideLength').input_value())==1.75
+    page.locator('#ruleCadence').select_option('')
+    assert page.locator('#strideLength').count()==0
+    page.keyboard.press('Escape')
+    assert json.loads(page.locator('#manifest').text_content())==json.loads((compact/'manifest.json').read_text())
     print('Kotone-Nunu cursor editor ready',flush=True)
     def active(clip):
         page.locator('#action').filter(has_text=clip).wait_for(timeout=16000)
@@ -137,9 +147,10 @@ def inspect_editor(browser):
     snapshot(page,'chase')
     active('idle')
     result=page.evaluate('()=>{track.disconnect();return poses}')
-    # At high frame rates the first few pixels of the swipe are still
-    # inside the stopping distance, so the initial idle may render as well.
-    if result and result[0][0].endswith(' → idle'):result=result[1:]
+    # During the opening pixels, either idle label can be displayed.
+    # A change in facing alone retains the same idle clip and playhead.
+    for label in ('待机 → idle','看向指针 → idle'):
+        if result and result[0][0]==label:result=result[1:]
     assert [row[0].split(' → ')[-1] for row in result]==['follow','fall','follow','idle'],result
     assert result[0][1]<result[1][1] and result[2][1]<result[3][1],result
     assert page.locator('#manifest').text_content()==before

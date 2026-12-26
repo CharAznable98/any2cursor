@@ -5,9 +5,9 @@ import {checkWork,requireRule} from './work.mjs';
 import {createPlayer as newPlayer} from './behavior.mjs';
 import {makeSession} from './desktop.mjs';
 import {serializeManifest} from './manifest.mjs';
-export {windowsPoint,macPoint} from './desktop.mjs';
+export {windowsPoint,macPoint,initialPoint} from './desktop.mjs';
 export {parseManifest,serializeManifest} from './manifest.mjs';
-export {step} from './behavior.mjs';
+export {step,followDistance} from './behavior.mjs';
 
 export const eventNames=Object.freeze([...events]);
 export const signalNames=Object.freeze(Object.keys(signals));

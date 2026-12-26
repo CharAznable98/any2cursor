@@ -85,3 +85,16 @@ test('a second one-shot can interrupt the first fade-in or a partial return to i
   a.play('stride',false);near(a.x(),1.5);
   a.update(.15);near(a.x(),3);
 });
+
+test('live rate changes preserve pose and never speed up a reused one-shot',()=>{
+  const a=rig();
+  a.play('stride',true,100);near(a.x(),2);
+  a.setRate(.75);near(a.x(),2);
+  a.update(.2);near(a.x(),5);
+  a.setRate(1.35);near(a.x(),5);
+  a.update(.1);near(a.x(),7.7);
+  a.play('stride',false,0,0);a.setRate(2);
+  a.update(.2);near(a.x(),4);
+  a.play('stride',true,0,0);
+  a.update(.2);near(a.x(),4);
+});
