@@ -21,7 +21,7 @@ function dispose(object){
 
 // A unit-tall figure, including any skeleton, lives under separate framing
 // nodes so animation tracks retain their author's coordinate system.
-export function createFigure(canvas,{panel=false,fail}){
+export function createFigure(canvas,{panel=false,fail,externalClock=false}){
   // The overlay is already paced by its display loop. A second independent
   // limit can discard a frame just because a monitor refresh came early.
   const renderer=makeRenderer(canvas,{avoidSoftwareGL:panel,maxCpuFps:panel?24:Infinity});
@@ -94,9 +94,9 @@ export function createFigure(canvas,{panel=false,fail}){
       poseTime=current;due=nextDeadline(due,now,fps);
       paint();
     }
-    loopId=requestAnimationFrame(loop);
+    if(!externalClock&&visible)loopId=requestAnimationFrame(loop);
   }
-  loopId=requestAnimationFrame(loop);
+  if(!externalClock)loopId=requestAnimationFrame(loop);
   function lost(e){e.preventDefault();fail('显卡渲染已中断。');}
   canvas.addEventListener('webglcontextlost',lost);
   return {
@@ -135,12 +135,26 @@ export function createFigure(canvas,{panel=false,fail}){
       }catch(e){dispose(root);throw e;}
     },
     play,
+    render:loop,
+    setRate(rate){
+      const now=performance.now();
+      if(visible&&poseTime)animator.update((now-poseTime)/1000);
+      poseTime=now;
+      animator.setRate(rate);
+    },
     get angle(){return yaw;},
     rotate(angle){goal=yaw=angle;paint();},
     turnTo(angle){goal=angle;},
     orient(angle,mirrored){yaw=angle;mirrorX=mirrored;},
     fps(value){fps=renderer.cpu?Math.min(30,value):software?Math.min(20,value):value;due=-Infinity;},
-    setVisible(value){visible=value;poseTime=performance.now();due=-Infinity;},
+    setVisible(value){
+      if(disposed||visible===value)return;
+      visible=value;poseTime=performance.now();due=-Infinity;
+      if(!externalClock){
+        if(visible)loopId=requestAnimationFrame(loop);
+        else cancelAnimationFrame(loopId);
+      }
+    },
     destroy(){
       canvas.removeEventListener('webglcontextlost',lost);
       disposed=true;generation++;observer.disconnect();cancelAnimationFrame(loopId);

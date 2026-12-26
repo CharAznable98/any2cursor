@@ -174,6 +174,7 @@ export function compileProgram(work,history=new Map()){
       if(!rule.clip&&rule.play==='loop')bad(path+'/play','只切换状态的规则应使用单次触发。');
       if(!rule.clip&&(rule.facing||rule.holdPosition))bad(path+'/clip','设置朝向或原地播放时需要选择一段动画。');
       if(rule.holdPosition&&rule.play==='loop')bad(path+'/holdPosition','原地播放只适用于单次动作，避免循环时一直无法追上指针。');
+      if(rule.stride&&rule.play!=='loop')bad(path+'/stride','步频调节只适用于循环动作。');
       if(rule.play==='loop'&&isPulse(rule.when))bad(path+'/play','瞬时条件只能触发单次动作。循环请用持续条件。');
     }
     const watch=[],reader=build(rule.when,path+'/when',watch);

@@ -19,7 +19,8 @@ export const schema={
     title:ref('name'),model:{const:'model.glb'},
     position:{oneOf:[
       group({mode:{const:'attach'}}),
-      group({mode:{const:'follow'},speed:number(60,2400),distance:number(0,240)}),
+      object({mode:{const:'follow'},speed:number(60,2400),distance:number(0,240),
+        clearance:group({ratio:number(0,.8,'number'),margin:number(0,32)})},['mode','speed','distance']),
       group({mode:{const:'fixed'},x:ref('ratio'),y:ref('ratio')})
     ]},
     events:object(Object.fromEntries(events.map(e=>[e,ref('name')])),['idle']),
@@ -50,7 +51,9 @@ export const schema={
     rule:{...object({
       id:ref('label'),enabled:{type:'boolean'},when:condition,clip:ref('name'),play:one('once','loop'),
       facing:one('pointer','heading','mirror'),holdPosition:{type:'boolean'},
+      stride:group({length:number(.05,20,'number'),minRate:number(.1,1,'number'),maxRate:number(1,4,'number')}),
       priority:number(0,100),cooldownMs:number(0,3600000),setState:ref('label')
-    },['id','when']),anyOf:[{required:['clip']},{required:['setState']}]}
+    },['id','when']),anyOf:[{required:['clip']},{required:['setState']}],
+      dependentSchemas:{stride:{required:['clip','play'],properties:{play:{const:'loop'}}}}}
   }
 };

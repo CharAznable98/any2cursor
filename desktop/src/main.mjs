@@ -1,354 +1,214 @@
-import {app,Menu,Tray,nativeImage,dialog,ipcMain,powerMonitor,screen} from 'electron';
-import {join} from 'node:path';
-import {bindWork} from '../../review/sdk.mjs';
-import {createHost} from './host.mjs';
-import {makeWindow,modelPayload,secureSession,trusted,createOverlay,registerOverlay} from './windows.mjs';
-import {createStore} from './store.mjs';
-import {checkPreferences,defaults} from './preferences.mjs';
-import {fingerprint,verifyInWorker} from './files.mjs';
-import {createDialogs} from './dialogs.mjs';
+import {bindWork,serializeManifest} from '../../review/sdk.mjs';
+import {createLibrary} from './library.mjs';
+import {checkPreferences,defaults,cursorStyle} from './preferences.mjs';
+import {chooseWork,confirmRemoval,validate} from './dialogs.mjs';
+import {connect,filePort,fingerprint,sendBytes,binary} from './bridge.mjs';
 
-const validator=join(__dirname,'validator.cjs');
-const mac=process.platform==='darwin';
-app.setName('Any2Cursor');
-if(process.platform==='win32')app.setAppUserModelId('studio.any2cursor.desktop');
-let panel,editor,tray,asset,actor,store,host,quitting=false,exiting=false;
-let initializing=true,warning='',prefs={...defaults},revision=0,editorRevision;
-let tail=Promise.resolve();
-const suspended=new Set();
-const dialogs=createDialogs(()=>actor,validator);
-const bound=(action)=>{void serial(action).catch(e=>{warning=userError(e);showPanel();notify();});};
-function serial(action){
-  const result=tail.then(()=>{if(!quitting)return action();});
-  tail=result.catch(()=>{});
-  return result;
-}
-function userError(e){
-  if(e?.code==='ENOENT')return '找不到文件，请重新导入作品。';
-  if(e?.syscall||e?.code&&typeof e.path!=='string')return '操作失败，请检查文件权限和可用空间。';
-  return e?.message||'操作没有完成，请重新尝试。';
-}
-function snapshot(){
-  return {
-    work:asset?.work??null,id:asset?.id,names:asset?.durations.map(([k])=>k)??[],
-    prefs,platform:process.platform,warning,canHide:!!tray,
-    library:store.list(),current:asset?store.active:null,
-    phase:!asset?(initializing?'loading':'empty'):suspended.size?'sleep':prefs.paused?'paused':actor?.valid?'active':'loading',
-    ...host?.status(),
-    screens:screen.getAllDisplays().map((d,i)=>({id:String(d.id),title:d.label||'显示器 '+(i+1)}))
-  };
-}
-function notify(){
-  if(!app.isReady()||quitting)return;
-  if(panel&&!panel.isDestroyed()&&!panel.webContents.isLoadingMainFrame())
-    panel.webContents.send('panel:update',snapshot());
-}
-function menuItems(){
-  return [
-    {label:'打开控制面板',click:showPanel},
-    {label:'编辑互动…',enabled:!!asset,click:showEditor},
-    {type:'separator'},
-    {label:prefs.paused?'继续显示角色':'暂停桌面角色',enabled:!!asset,click:()=>bound(togglePause)},
-    {label:'恢复系统光标',enabled:!!asset&&prefs.pointer!=='system',click:()=>bound(()=>saveSettings({pointer:'system'}))},
-    {type:'separator'},
-    {label:'退出 Any2Cursor',accelerator:mac?'Command+Q':undefined,click:()=>app.quit()}
-  ];
-}
-function refreshMenus(){
-  if(quitting)return;
-  if(tray){
-    tray.setContextMenu(Menu.buildFromTemplate(menuItems()));
-    tray.setToolTip('Any2Cursor'+(asset?' · '+asset.work.title:'')+(prefs.paused?' · 已暂停':''));
-  }
-  if(mac)Menu.setApplicationMenu(Menu.buildFromTemplate([
-    {label:'Any2Cursor',submenu:menuItems()},
-    {label:'编辑',submenu:[{role:'undo'},{role:'redo'},{type:'separator'},{role:'cut'},{role:'copy'},
-      {role:'paste'},{role:'selectAll'}]},
-    {label:'窗口',submenu:[{role:'minimize'},{role:'close'}]}
-  ]));
-}
-function setupTray(){
-  try{
-    const img=nativeImage.createFromPath(join(__dirname,'images',mac?'trayTemplate.png':'tray.png'));
-    if(img.isEmpty())throw new Error();
-    if(mac)img.setTemplateImage(true);
-    tray=new Tray(img);
-    if(!mac)tray.on('click',showPanel);
-  }catch{warning='未能创建托盘图标。关闭控制面板会直接退出。';}
-  refreshMenus();
-}
-
-function showPanel(){
-  if(quitting||!app.isReady())return;
-  if(panel&&!panel.isDestroyed()){
-    if(panel.isMinimized())panel.restore();
-    panel.show();panel.focus();return;
-  }
-  const win=panel=makeWindow('panel',{
-    title:'Any2Cursor',width:968,height:704,minWidth:810,minHeight:610,useContentSize:true
-  });
-  win.once('ready-to-show',()=>{if(!quitting)win.show();});
-  // Close the preview renderer and release its second copy of the GLB.
-  // The tray and currently running overlay have independent lifetimes.
-  win.on('close',()=>{if(!quitting&&!tray)app.quit();});
-  win.on('closed',()=>{if(panel===win)panel=null;});
-  win.webContents.on('render-process-gone',()=>{
-    if(quitting)return;
-    win.destroy();
-    if(!tray)app.quit();
-  });
-  win.loadFile(join(__dirname,'panel.html')).catch(()=>{if(!quitting)app.quit();});
-}
-function showEditor(){
-  if(quitting||!asset)return;
-  if(editor&&!editor.isDestroyed()){
-    if(editor.isMinimized())editor.restore();
-    editor.show();editor.focus();return;
-  }
-  editorRevision=revision;
-  const win=editor=makeWindow('editor',{
-    title:'Any2Cursor · 作品编辑器',width:1220,height:900,minWidth:780,minHeight:600,useContentSize:true
-  });
-  win.on('closed',()=>{if(editor===win)editor=null;});
-  win.once('ready-to-show',()=>{if(!quitting)win.show();});
-  win.loadFile(join(__dirname,'editor.html')).catch(()=>{win.destroy();});
-}
-
-function fail(message){
-  if(quitting)return;
-  warning=message;prefs={...prefs,paused:true};
-  void host.stop();
-  actor?.close();actor=null;
-  refreshMenus();notify();showPanel();
-}
-async function sync(reset=true){
-  if(quitting||!asset||suspended.size||prefs.paused)await host.stop();
-  else await host.configure(asset,prefs,actor,reset);
-  if(prefs.paused){actor?.close();actor=null;}
-  refreshMenus();notify();
-}
+const names=asset=>asset.durations.map(([name])=>name);
 async function inspect(data){
-  const checked=await verifyInWorker(validator,data);
-  return {...checked,id:fingerprint(checked.bytes)};
+  const next=await validate(data);
+  return {...next,id:await fingerprint(next.bytes)};
 }
 
-async function install(candidate,nextPrefs,{save=true,key=store.active}={}){
-  async function commit(){
-    const previous=store.active;
-    if(save)await store.save(candidate,nextPrefs,key);
-    if(quitting)return false;
-    if(previous!==store.active||asset?.id!==candidate.id||JSON.stringify(asset?.work)!==JSON.stringify(candidate.work))
-      revision++;
-    asset=candidate;prefs=nextPrefs;
-    if(save)warning='';
-    return true;
+export function createPanel(){
+  const send=connect(receive),files=filePort(send);
+  const store=createLibrary(files.storage);
+  let info={screens:[],canHide:true},asset,prefs=defaults,warning='',initializing=true;
+  let notify=()=>{},busy=()=>{},tail=Promise.resolve(),revision=0,editor;
+  let sleeping=false,running=false,staged,serial=0,input='off',pointer='system';
+  function snapshot(){
+    return {work:asset?.work??null,id:asset?.id,names:asset?names(asset):[],prefs,warning,
+      canHide:info.canHide,platform:info.platform,input,pointer,
+      library:store.list(),current:asset?store.active:null,
+      phase:!asset?(initializing?'loading':'empty'):sleeping?'sleep':prefs.paused?'paused':running?'active':'loading',
+      screens:info.screens.map((d,i)=>({id:String(d.id),title:'显示器 '+(i+1)}))};
   }
-  if(nextPrefs.paused){
-    if(await commit())await sync();
-    return;
+  function update(){
+    send('menu '+(asset?1:0)+' '+Number(prefs.paused)+' '+Number(prefs.pointer!=='system'));
+    notify(snapshot());
   }
-  const replaced=candidate.id!==asset?.id||!actor?.valid;
-  let fresh=actor;
-  function preparing(busy){
-    if(!replaced)return;
-    actor?.freeze(busy);
-    if(panel&&!panel.isDestroyed())panel.webContents.send('panel:busy',busy);
+  function enqueue(action){
+    const result=tail.then(action);
+    tail=result.catch(()=>{});
+    return result;
   }
-  preparing(true);
-  try{
-    if(replaced)fresh=await createOverlay(candidate,nextPrefs,(broken,error)=>{
-      if(actor===broken)fail(error.message);
-    });
-    if(quitting)return;
-    if(!fresh?.valid)throw new Error('桌面角色无法显示。');
-    if(!await commit())return;
-    const old=actor;
-    actor=fresh;
-    if(old&&old!==fresh)old.close();
-    if(!fresh.valid){
-      fail('角色窗口在保存时意外关闭，请点击「继续显示」重试。');
-      return;
-    }
-    await sync();
-  }finally{
-    if(actor!==fresh&&replaced)fresh?.close();
-    preparing(false);
+  function stop(){
+    running=false;input='off';pointer='system';
+    send('stop');send('actor stop');
   }
-}
-async function saveSettings(patch){
-  const next=checkPreferences(patch,prefs);
-  if(!next.paused&&!actor?.valid)return install(asset,next);
-  const reset=next.size!==prefs.size||next.screen!==prefs.screen||next.paused!==prefs.paused;
-  await store.save(asset,next);
-  prefs=next;warning='';
-  await sync(reset);
-}
-async function togglePause(){
-  if(asset)await saveSettings({paused:!prefs.paused});
-}
-async function setPosition(position){
-  const work=bindWork({...asset.work,position},asset.durations.map(([k])=>k));
-  await install({...asset,work},prefs);
-}
-async function importWork(data){
-  const candidate=await inspect(data);
-  await install(candidate,prefs,{key:null});
-  if(!data.json&&!data.archive){
-    showEditor();
-    return {message:editorRevision===revision?'已载入模型，可以在编辑器里选择事件动画。':
-      '已载入模型。请保存并关闭旧草稿，再次打开编辑器。'};
+  function fail(message){
+    stop();
+    prefs={...prefs,paused:true};warning=message;
+    send('show');update();
   }
-  return {message:prefs.paused?'作品已载入，点「继续显示」启用。':'作品已载入。'};
-}
-async function chooseImport(){
-  const data=await dialogs.select(panel);
-  if(data)return importWork(data);
-}
-async function removeWork(key){
-  const item=store.list().find(e=>e.key===key);
-  if(!item)throw new Error('找不到该作品。');
-  if(!await dialogs.confirmRemoval(panel,item.title))return;
-  const wasCurrent=store.active===key;
-  await store.remove(key);
-  if(wasCurrent){
-    await host.stop();
-    actor?.close();actor=null;asset=null;revision++;warning='';
-  }
-  refreshMenus();notify();
-  return {message:'已从作品库移除。'};
-}
-
-function registerIPC(){
-  registerOverlay();
-  const handle=(name,action)=>ipcMain.handle(name,async(e,...args)=>{
-    if(!trusted(e,name.startsWith('panel:')?panel:editor)||quitting)return {error:'窗口已关闭。'};
-    try{return await action(...args)??{};}
-    catch(error){return {error:userError(error)};}
-  });
-  // Capture the editor session before queueing. A closing window's pending
-  // submission must not inherit the permission of a newly opened editor.
-  const fromEditor=action=>{
-    const owner=editor,base=editorRevision;
-    return serial(()=>{
-      if(!owner||owner!==editor||owner.isDestroyed())throw new Error('编辑器已关闭。');
-      return action(owner,base);
-    });
-  };
-  handle('panel:snapshot',snapshot);
-  handle('panel:model',()=>asset?modelPayload(asset):null);
-  handle('panel:perform',(action,value)=>{
-    if(action==='quit'){app.quit();return;}
-    if(action==='hide'&&tray){panel.hide();return;}
-    if(action==='editor'){
-      showEditor();
-      if(editor&&editorRevision!==revision)return {message:'请先保存草稿并关闭旧编辑器，再编辑当前作品。'};
-      return;
-    }
-    const selected=store.active;
-    return serial(async()=>{
-      if(action==='import')return chooseImport();
-      if(action==='drop')return importWork(value);
-      if(action==='remove')return removeWork(value);
-      if(action==='switch'){
-        const candidate=await inspect(await store.read(value));
-        await install(candidate,prefs,{key:value});
-        return {message:'已切换到「'+candidate.work.title+'」。'};
+  function stage(candidate,id){
+    return new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>finish(false),30000);
+      function finish(ok){
+        clearTimeout(timeout);staged=null;
+        if(ok)resolve();else reject(new Error('角色窗口无法加载模型，请检查显卡或使用较小的模型。'));
       }
-      if(!asset)throw new Error('请先导入作品。');
-      if(selected!==store.active&&['export','folder','position'].includes(action))
-        throw new Error('当前作品已切换，请重新操作。');
-      if(action==='export')return dialogs.archive(panel,asset);
-      if(action==='folder')return dialogs.folder(panel,asset);
-      if(action==='pause')return togglePause();
-      if(action==='settings')return saveSettings(value);
-      if(action==='position')return setPosition(value);
-      throw new Error('不支持这项操作。');
-    });
-  });
-  handle('editor:load',()=>{
-    if(!asset||editorRevision!==revision)throw new Error('请重新打开编辑器。');
-    return {bytes:asset.bytes,work:asset.work};
-  });
-  handle('editor:open',()=>fromEditor(async owner=>{
-    const data=await dialogs.select(owner);
-    if(!data)return {canceled:true};
-    const {bytes,work}=await inspect(data);
-    return {bytes,work};
-  }));
-  // Saving an old draft is allowed even after the panel switched works.
-  // Applying that draft to a different active work is guarded below.
-  handle('editor:save',(bytes,json)=>fromEditor(owner=>dialogs.draft(owner,bytes,json)));
-  handle('editor:apply',(bytes,json,imported)=>fromEditor(async(owner,base)=>{
-    if(!asset||revision!==base)throw new Error('桌面作品已变更。请先导出当前编辑，再重新打开编辑器。');
-    if(!(json instanceof Uint8Array))throw new Error('请提供作品清单。');
-    const candidate=await inspect({bytes,json});
-    if(owner!==editor||owner.isDestroyed())throw new Error('编辑器已关闭。');
-    const newWork=imported===true||candidate.id!==asset.id;
-    await install(candidate,prefs,{key:newWork?null:store.active});
-    if(owner===editor)editorRevision=revision;
-    return {paused:prefs.paused};
-  }));
-}
-
-function lifecycle(){
-  for(const [suspend,resume] of [['lock-screen','unlock-screen'],['suspend','resume'],
-    ['user-did-resign-active','user-did-become-active']]){
-    powerMonitor.on(suspend,()=>{
-      suspended.add(suspend);
-      void host.stop();notify();
-    });
-    powerMonitor.on(resume,()=>{
-      suspended.delete(suspend);
-      if(!suspended.size&&asset)bound(()=>sync());
+      staged={id,finish};
+      send('actor begin '+id+' '+candidate.bytes.length);
+      sendBytes(send,'actor part ',candidate.bytes);
+      send('actor prepare '+JSON.stringify({id,names:names(candidate),idle:candidate.work.events.idle}));
     });
   }
-  powerMonitor.on('shutdown',()=>{void host.stop();});
-  let refresh;
-  for(const event of ['display-added','display-removed','display-metrics-changed'])
-    screen.on(event,()=>{
-      clearTimeout(refresh);
-      refresh=setTimeout(()=>{if(asset)bound(()=>sync());},150);
-    });
-  app.on('activate',showPanel);
-  app.on('window-all-closed',()=>{if(!tray&&!quitting)app.quit();});
-  app.on('before-quit',e=>{
-    if(exiting)return;
-    e.preventDefault();
-    if(quitting)return;
-    quitting=true;
-    const stopped=host.stop();
-    actor?.close();tray?.destroy();
-    stopped.finally(()=>{exiting=true;app.quit();});
-  });
-}
+  async function install(candidate,next,{save=true,key=store.active}={}){
+    const reload=!next.paused&&(!running||candidate.id!==asset?.id);
+    const changed=asset?.id!==candidate.id||JSON.stringify(asset?.work)!==JSON.stringify(candidate.work);
+    const reset=reload||changed||prefs.size!==next.size||prefs.screen!==next.screen;
+    const ticket=++serial;
+    const previous=store.active;
+    if(reload)busy(true);
+    try{
+      // Leave the old actor and selection intact until the new model has
+      // decoded in its own window AND the library has committed atomically.
+      if(reload)await stage(candidate,ticket);
+      if(save)await store.save(candidate,next,key);
+      if(changed||previous!==store.active)revision++;
+      asset=candidate;prefs=next;warning='';
+      if(next.paused)stop();
+      else{
+        const {work,durations}=asset;
+        if(reset)send('actor use '+JSON.stringify({id:reload?ticket:null,work,durations,prefs}));
+        else send('actor prefs '+JSON.stringify(prefs));
+        if(!running)input='starting';
+        running=true;
+        send('run '+cursorStyle(prefs,work));
+      }
+      update();
+    }catch(e){
+      if(reload)send('actor discard '+ticket);
+      throw e;
+    }finally{if(reload)busy(false);}
+  }
 
-async function start(){
-  secureSession();
-  store=createStore(join(app.getPath('userData'),'works'));
-  host=createHost({notify,fail});
-  registerIPC();lifecycle();
-  if(!mac)Menu.setApplicationMenu(null);
-  setupTray();showPanel();
-  await serial(async()=>{
+  async function boot(){
     try{
       const saved=await store.load();
       prefs=store.prefs;
       if(!saved)return;
       const candidate=await inspect(saved.data);
       try{await install(candidate,saved.prefs,{save:false});}
-      catch(error){asset=candidate;fail(userError(error));}
+      catch(e){asset=candidate;fail(e.message);}
     }catch{
       prefs=store.prefs;
-      warning='上次作品无法加载，请重新导入或从作品库选择其他作品。';
-    }finally{initializing=false;notify();}
-  });
-}
-
-if(!app.requestSingleInstanceLock())app.quit();
-else{
-  app.on('second-instance',showPanel);
-  app.whenReady().then(start).catch(e=>{
-    dialog.showErrorBox('Any2Cursor 无法启动',userError(e));
-    app.quit();
-  });
+      warning='上次作品无法加载，请从作品库切换或重新导入。';
+    }finally{initializing=false;update();}
+  }
+  function showEditor(){
+    if(!asset||editor)return;
+    const frame=document.createElement('iframe'),studio=document.getElementById('studio');
+    const owner=editor={revision};
+    const owned=action=>enqueue(async()=>{
+      if(editor!==owner)throw new Error('编辑器已关闭。');
+      return action();
+    }).catch(e=>({error:e.message}));
+    // An inline same-origin document works on both file-backed webviews.
+    // Keep a revision check even if a tray action changes the active work.
+    window.a2cEditor={
+      load:async()=>({work:asset.work,bytes:asset.bytes}),
+      async open(){
+        const data=await chooseWork();
+        return data?owned(()=>inspect(data)):{canceled:true};
+      },
+      save:(bytes,json)=>owned(async()=>{
+        const checked=await validate({bytes,json});
+        return files.exportFile(json?'json':'glb',json?serializeManifest(checked.work):checked.bytes);
+      }),
+      apply:(bytes,json,imported)=>owned(async()=>{
+        if(!asset||owner.revision!==revision)throw new Error('桌面作品已变更，请先导出草稿再重新打开。');
+        const next=await inspect({bytes,json});
+        if(editor!==owner)throw new Error('编辑器已关闭。');
+        await install(next,prefs,{key:imported||next.id!==asset.id?null:store.active});
+        owner.revision=revision;
+        return {paused:prefs.paused};
+      })
+    };
+    frame.title='作品编辑器';frame.srcdoc=__EDITOR_HTML__;
+    studio.hidden=false;studio.append(frame);send('editor');
+    document.getElementById('back').onclick=()=>{
+      frame.remove();studio.hidden=true;editor=null;delete window.a2cEditor;
+      send('back');
+    };
+  }
+  async function importWork(data){
+    if(!data)return;
+    await install(await inspect(data),prefs,{key:null});
+    if(!data.json&&!data.archive)showEditor();
+    return {message:prefs.paused?'作品已载入，点「继续显示」启用。':'作品已载入。'};
+  }
+  async function perform(action,value){
+    if(['quit','hide'].includes(action)){send(action);return;}
+    if(action==='editor'){showEditor();return;}
+    const selected=store.active;
+    try{
+      if(action==='import'){
+        value=await chooseWork();
+        if(!value)return;
+        action='drop';
+      }
+      return await enqueue(async()=>{
+        if(action==='drop')return importWork(value);
+        if(action==='switch'){
+          const candidate=await inspect(await store.read(value));
+          await install(candidate,prefs,{key:value});
+          return {message:'已切换到「'+candidate.work.title+'」。'};
+        }
+        if(action==='remove'){
+          const item=store.list().find(e=>e.key===value);
+          if(!item||!await confirmRemoval(item.title))return;
+          const active=store.active===value;
+          await store.remove(value);
+          if(active){stop();asset=null;revision++;warning='';}
+          update();return {message:'已从作品库移除。'};
+        }
+        if(!asset)throw new Error('请先导入作品。');
+        if(selected!==store.active&&['export','folder','position'].includes(action))
+          throw new Error('当前作品已切换，请重新操作。');
+        if(action==='settings'||action==='pause'){
+          const patch=action==='pause'?{paused:!prefs.paused}:value;
+          return install(asset,checkPreferences(patch,prefs));
+        }
+        if(action==='position'){
+          const work=bindWork({...asset.work,position:value},names(asset));
+          return install({...asset,work},prefs);
+        }
+        if(action==='export'||action==='folder'){
+          const json=binary(serializeManifest(asset.work)),bytes=asset.bytes;
+          const result=action==='export'?
+            await files.exportFile('zip',await validate({bytes,json},true)):
+            await files.exportFile('folder-'+json.length,json,bytes);
+          if(!result.canceled)return {message:action==='export'?'已导出作品 ZIP。':'已在所选位置新建作品文件夹。'};
+        }
+      });
+    }catch(e){return {error:e.message||'操作失败，请重试。'};}
+  }
+  function receive(message){
+    const [type,value]=message.split(' ',2);
+    switch(type){
+      case 'reply':files.receive(message);return;
+      case 'boot':info=JSON.parse(message.slice(5));void enqueue(boot);return;
+      case 'screens':info.screens=JSON.parse(message.slice(8));break;
+      case 'prepared':case 'rejected':if(staged?.id===+value)staged.finish(type==='prepared');return;
+      case 'fault':fail('桌面角色无法显示，已恢复系统指针。请重新启用角色。');return;
+      case 'sleep':sleeping=true;break;
+      case 'wake':sleeping=false;break;
+      case 'input':input=value;break;
+      case 'pointer':pointer=value;break;
+      case 'tray':
+        void perform(value==='restore'?'settings':value,{pointer:'system'}).then(result=>{
+          if(result?.error){warning=result.error;send('show');update();}
+        });return;
+      default:return;
+    }
+    notify(snapshot());
+  }
+  send('ready');
+  return {
+    snapshot:async()=>snapshot(),
+    model:async()=>asset?{id:asset.id,bytes:asset.bytes,names:names(asset),idle:asset.work.events.idle}:null,
+    busy:fn=>{busy=fn;},subscribe:fn=>{notify=fn;},perform
+  };
 }

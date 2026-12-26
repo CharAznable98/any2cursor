@@ -64,10 +64,14 @@ export function createAnimator(root,clips,names){
     duration=layers.size?Math.min(blend,length/2):0;
     progress=0;
     target=action;
+    action.setEffectiveTimeScale(1);
     layers.set(action,duration?(layers.get(action)??0):1);
     action.setEffectiveWeight(layers.get(action)).play();
     update(0);
     return length*1000;
   }
-  return {play,update,stop};
+  function setRate(rate=1){
+    if(target?.loop===LoopRepeat)target.setEffectiveTimeScale(rate);
+  }
+  return {play,update,stop,setRate};
 }

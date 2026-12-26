@@ -31,7 +31,7 @@
 
 ## 桌面适配选择
 
-预览已使用 [Three.js GLTFLoader](https://github.com/mrdoob/three.js/blob/dev/examples/jsm/loaders/GLTFLoader.js)。桌面宿主可以复用独立引擎，并评估 Electron 的开发成本与常驻资源占用。其[透明窗口](https://github.com/electron/electron/blob/main/docs/tutorial/custom-window-styles.md)不会自动穿透，须先启用 [setIgnoreMouseEvents](https://github.com/electron/electron/blob/main/docs/api/browser-window.md)，并按 [screen 文档](https://github.com/electron/electron/blob/main/docs/api/screen.md)处理 DIP。若常驻开销超标，通过 Surface 接口替换窗口实现，不要求作品重新制作。
+预览与桌面共用 [Three.js GLTFLoader](https://github.com/mrdoob/three.js/blob/dev/examples/jsm/loaders/GLTFLoader.js) 和规则引擎。为把每个应用包及解压后的文件合计控制在 5 MB 内，Windows 通过 [WebView2](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution) 使用系统运行时，macOS 通过 [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview) 使用系统 WebKit。平台窗口负责穿透、置顶和 DPI 换算。作品只依赖模型与互动清单。具体实现与验收范围见[桌面应用](07-desktop.md)。
 
 | 平台 | 位置和事件候选 | 透明窗口与风险 |
 |---|---|---|

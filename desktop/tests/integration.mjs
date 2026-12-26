@@ -1,420 +1,196 @@
-// End-to-end exercise on a disposable X server. This fixture has no production
-// switch. build/web.mjs --x11-test must explicitly compile it into a dev app.
+// Isolated browser documents connected through the production C bridge.
+// Linux fixture only. No OS events are injected and no user library is read.
 import assert from 'node:assert/strict';
-import {spawn,execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-import {mkdir,mkdtemp,readFile,writeFile,rm,copyFile} from 'node:fs/promises';
-import {resolve,join} from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
-import {_electron} from 'playwright-core';
-import {exportArchive,exportWork,readSelection,verifyInWorker} from '../src/files.mjs';
-import {root} from '../build/targets.mjs';
-process.chdir(root);
-assert.equal(process.platform,'linux');
-assert.ok(process.env.DISPLAY&&process.env.A2C_ISOLATED_DISPLAY===process.env.DISPLAY,'Test only on an isolated display');
-const exec=promisify(execFile);
-const run=resolve('test-runs');
-await mkdir(run,{recursive:true});
-const tmp=await mkdtemp(join(run,'profile-'));
+import {spawn,execFileSync} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {mkdir,mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {join,resolve} from 'node:path';
+import {tmpdir} from 'node:os';
+import {pathToFileURL} from 'node:url';
+import {chromium,webkit} from 'playwright-core';
+import {packArchive,unpackArchive} from '../src/archive.mjs';
+import {sample,work} from './fixture.mjs';
+
+const temp=await mkdtemp(join(tmpdir(),'a2c-webview-'));
+const driver=join(temp,'shell');
+execFileSync(process.env.CC||'cc',['-O2','-Wall','-Wextra','-Werror','tests/shell-driver.c',
+  'native/shell.c','native/storage-posix.c','-o',driver]);
+// Exercise process-boundary behavior independently of browser rendering.
+// Use a throwaway library, including a transfer interrupted by stop.
+const probe=join(temp,'protocol');
+await mkdir(probe);
+const protocol=execFileSync(driver,{cwd:probe,encoding:'utf8',input:[
+  'p ready','a ready','a run amber','a quit','a read 8 desktop.json','a bounds 4 5 40 40',
+  'p begin','p append AQ==','p stop','p write 9 desktop.json',
+  'p begin','p append AQ=A','p write 10 desktop.json',
+  'p begin','p append AQ==','p write 11 ../desktop.json','p read 12 desktop.json',
+  'p run system','a bounds 0 0 5000 1','a bounds -90 45 100 100',
+  't 10','t 20','t 30','a drawn','t 40','! 1','t 9010','! 0','t 9020','t 12521',''
+].join('\n')}).trim().split('\n');
+assert.deepEqual(protocol.filter(v=>v.startsWith('p reply ')),[
+  'p reply 9 error','p reply 10 error','p reply 11 error','p reply 12 missing'
+]);
+assert.deepEqual(protocol.filter(v=>/^[rbw] /.test(v)),['r S','b -90 45 100 100','r S']);
+assert.equal(protocol.filter(v=>v==='a tick 70 90').length,4);
+assert.equal(protocol.filter(v=>v==='p fault').length,1);
+const out=resolve('test-runs',String(Date.now()));
+await mkdir(out,{recursive:true});
+console.log('Evidence',out);
+const apple=process.env.A2C_WEBKIT==='1';
+const browser=apple?await webkit.launch({headless:true,executablePath:process.env.A2C_WEBKIT_BIN}):await chromium.launch({headless:true,
+  executablePath:process.env.CHROMIUM||'/usr/bin/chromium',
+  args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage']});
 const errors=[];
-const exe=process.env.A2C_ELECTRON;
-const args=['--no-sandbox','--disable-dev-shm-usage',...(process.env.A2C_CPU?['--disable-webgl','--disable-gpu']:['--use-angle=swiftshader','--enable-unsafe-swiftshader']),
-  '--user-data-dir='+tmp,process.env.A2C_APP||'out/app'];
-async function until(test,message,timeout=14000){
-  const start=Date.now();
-  while(Date.now()-start<timeout){
-    const value=await test();
-    if(value)return value;
-    await delay(55);
-  }
-  throw new Error('Timed out waiting for '+message);
-}
+const supplied=process.env.A2C_TEST_WORK;
+const input=join(temp,'work.zip');
+const data=supplied?await readFile(supplied):await packArchive({work,bytes:sample.bytes});
+const asset=await unpackArchive(data),source=JSON.parse(new TextDecoder().decode(asset.json));
+await writeFile(input,data);
 async function launch(){
-  const app=await _electron.launch({executablePath:exe,args,timeout:70000});
-  app.on('window',p=>{
-    p.on('pageerror',e=>{errors.push(e.message);console.error(e);});
-    p.on('console',m=>{if(m.type()==='error')console.log('console:',m.text().slice(0,250));});
+  const driverProcess=spawn(driver,[],{cwd:temp,stdio:['pipe','pipe','inherit']});
+  const history=[];
+  const ctx=await browser.newContext({acceptDownloads:false});
+  const p=await ctx.newPage(),a=await ctx.newPage();
+  await p.setViewportSize({width:1050,height:802});
+  await a.setViewportSize({width:158,height:158});
+  let delivery=Promise.resolve(),closed=false;
+  const inject=(page,message)=>page.evaluate(text=>window.testReceive(text),message);
+  const lines=createInterface({input:driverProcess.stdout});
+  lines.on('line',line=>{
+    const dest=line[0],value=line.slice(2);
+    if(dest==='a'||dest==='p'){
+      delivery=delivery.then(()=>!closed&&inject(dest==='p'?p:a,value)).catch(e=>{if(!closed)errors.push(e.message);});
+    }else history.push(line);
   });
-  const panel=await app.firstWindow();
-  try{await panel.waitForSelector('#welcome:not([hidden]),#actions button',{timeout:70000});}
-  catch(e){await app.close();throw e;}
-  return {app,panel};
+  for(const [name,page] of [['panel',p],['overlay',a]]){
+    page.setDefaultTimeout(30000);
+    page.on('pageerror',e=>{errors.push(e.message);console.error(name,e.message);});
+    page.on('console',m=>{if(m.type()==='error')console.error(name,m.text().slice(0,180));});
+    const origin='https://app.any2cursor.invalid/';
+    const directory=resolve('out/integration');
+    await page.route(/^https?:/,route=>{
+      const url=route.request().url();
+      if(url.startsWith(origin)&&/^[a-z0-9./-]+$/.test(url.slice(origin.length))&&!url.includes('..'))
+        return route.fulfill({path:join(directory,url.slice(origin.length))});
+      errors.push('External request '+url);return route.abort();
+    });
+    await page.exposeFunction('testPost',text=>{
+      if(!closed)driverProcess.stdin.write((page===p?'p ':'a ')+text+'\n');
+    });
+    await page.addInitScript(apple=>{
+      if(window!==top)return;
+      document.addEventListener('securitypolicyviolation',e=>console.error('CSP',e.blockedURI,e.violatedDirective));
+      const postMessage=text=>void window.testPost(text);
+      if(apple){
+        window.webkit={messageHandlers:{a2c:{postMessage}}};
+        window.testReceive=text=>window.a2cReceive(text);
+      }else{
+        window.chrome??={};
+        window.chrome.webview={postMessage,addEventListener:(_,fn)=>{window.testReceive=text=>fn({data:text});}};
+      }
+    },apple);
+    await page.goto(apple||process.env.A2C_TEST_FILE?pathToFileURL(join(directory,name+'.html')).href:origin+name+'.html');
+  }
+  const tick=async(x,y,events='')=>a.evaluate(text=>{
+    window.testReceive(text);
+    return JSON.parse(document.querySelector('main').dataset.frame);
+  },'tick '+x+' '+y+'\n'+events);
+  return {p,a,history,tick,bridge:driverProcess.stdin,async close(){
+    closed=true;driverProcess.stdin.end();await ctx.close();
+  }};
 }
-const inject=(action,...values)=>exec('python3',['tests/x11-fixture.py',action,...values.map(String)]);
-let {app,panel}=await launch();
-const state=()=>panel.evaluate(()=>window.a2cPanel.snapshot());
-const perform=(action,value)=>panel.evaluate(([k,v])=>window.a2cPanel.perform(k,v),[action,value]);
-const actor=()=>app.windows().find(w=>w.url().endsWith('overlay.html'));
-const info=()=>app.evaluate(({BrowserWindow})=>{
-  const win=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('overlay.html'));
-  return win?{exists:true,visible:win.isVisible(),focus:win.isFocused(),bounds:win.getBounds()}:
-    {exists:false,visible:false};
-});
-let receiver,received='';
-const select=paths=>app.evaluate(({dialog},files)=>{
-  dialog.showOpenDialog=async()=>({canceled:false,filePaths:files});
-},paths);
-const worker=resolve('out/app/validator.cjs');
-const originalZip=join(tmp,'work.zip'),secondZip=join(tmp,'second.zip');
-const packageFiles=dir=>['model.glb','manifest.json'].map(name=>resolve(dir,name));
-async function packExample(dir,path){
-  const data=await readSelection(packageFiles(dir));
-  const candidate=await verifyInWorker(worker,data);
-  await exportArchive(worker,path,candidate);
+async function choose(p,id,path){
+  const event=p.waitForEvent('filechooser');
+  await p.click(id);
+  await (await event).setFiles(path);
 }
+const active=p=>p.locator('#phase').filter({hasText:'桌面运行中'}).waitFor();
+const slider=(control,value)=>control.evaluate((el,v)=>{
+  el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));
+},String(value));
+
+let app;
 try{
-  assert.equal((await state()).phase,'empty');
-  assert.equal((await state()).input,'off');
-  assert.equal((await info()).exists,false);
-  await panel.screenshot({path:join(run,'empty.png')});
-  const invalidZip=join(tmp,'bad.zip');
-  await writeFile(invalidZip,'bad zip');
-  await select([invalidZip]);
-  assert.match((await perform('import')).error,/ZIP/);
-  assert.equal((await state()).phase,'empty');
-  if(process.env.A2C_TEST_WORK)await copyFile(process.env.A2C_TEST_WORK,originalZip);
-  else await packExample('../examples/nunu-desktop',originalZip);
-  await select([originalZip]);
-  await panel.locator('#firstImport').click();
-  await panel.waitForSelector('#actions button',{timeout:70000});
-  assert.equal(await panel.locator('[data-clip="fall"]').innerText(),(await state()).work.clipLabels?.fall??'fall');
-  assert.equal((await state()).library.length,1);
-  await rm(originalZip);
-  console.log('PASS clean shell without input, rejected invalid ZIP, installed separate work and deleted source ZIP');
-  assert.equal((await state()).work.title,'琴音努努');
-  await until(async()=>(await state()).input==='ready','input fixture');
-  await panel.locator('#toast').waitFor({state:'hidden'});
-  await panel.screenshot({path:join(run,'panel.png')});
-  assert.equal((await state()).prefs.size,96);
-  assert.equal((await state()).work.position.mode,'follow');
-  assert.equal((await panel.locator('#actions button').count()),10);
-  for(const clip of ['punchLeft','punchRight','pat','wave','lucky']){
-    const item=panel.locator('[data-clip="'+clip+'"]');
-    assert.equal(await item.innerText(),(await state()).work.clipLabels[clip]);
+  app=await launch();
+  const {p,a,tick,history,bridge}=app;
+  await p.waitForSelector('#welcome');
+  assert.ok(await p.locator('.brand img').evaluate(img=>img.complete&&img.naturalWidth>0));
+  await p.screenshot({path:join(out,'welcome.png')});
+  await writeFile(join(temp,'bad.zip'),'bad');
+  await choose(p,'#firstImport',join(temp,'bad.zip'));
+  await p.waitForSelector('#toast.error');
+  assert.match(await p.textContent('#toast'),/ZIP/);
+  await choose(p,'#firstImport',input);
+  await active(p);
+  await p.waitForSelector('#actions button');
+  assert.equal(await p.textContent('#name'),source.title);
+  await p.screenshot({path:join(out,'panel.png')});
+  const frame=await tick(960,540);
+  assert.equal(frame.playback.clip,source.events.idle);
+  const moving=await tick(1170,540,'motion 1170 540 0 0 100');
+  assert.ok(moving.center.x>frame.center.x);
+  assert.ok(moving.center.x-frame.center.x<=30.001);
+  if(source.position.clearance){
+    assert.equal(await p.locator('#actions button').count(),10);
+    await slider(p.locator('#size'),192);
+    await p.locator('#modeHint').filter({hasText:'110 DIP'}).waitFor();
+    await a.setViewportSize({width:316,height:316});
+    const f=await tick(1050,540);
+    assert.equal(f.center.x,940);
+    assert.equal((await tick(1050,540,'leftDown 1050 540 1 0 110\nleftUp 1050 540 0 0 120')).playback.clip,'punchLeft');
+    assert.equal((await tick(940,509,'leftDown 940 509 1 0 150\nleftUp 940 509 0 0 160')).playback.clip,'pat');
+    assert.equal((await tick(940,591,'leftDown 940 591 1 0 180\nleftUp 940 591 0 0 200')).playback.clip,'lucky');
+    assert.equal((await tick(1050,540,'rightDown 1050 540 2 0 230')).playback.clip,'punchRight');
+    assert.equal((await tick(1050,540,'rightUp 1050 540 0 0 240\nmiddleDown 1050 540 4 0 250')).playback.clip,'wave');
+    await p.screenshot({path:join(out,'large.png')});
   }
-  for(const clip of ['follow','fall']){
-    const button=panel.locator('[data-clip="'+clip+'"]');
-    await button.click();
-    await panel.waitForSelector('[data-clip="'+clip+'"][aria-pressed=true]');
-    if(clip==='fall'){
-      await delay(760);
-      await panel.screenshot({path:join(run,'solo-fall.png')});
-    }
+  const side=await tick(-400,250,'motion -400 250 0 0 400');
+  assert.equal(side.display.id,'2');assert.equal(side.center.x,source.position.clearance?850:960);
+  await p.click('#pause');await p.locator('#phase').filter({hasText:'已暂停'}).waitFor();
+  await a.waitForSelector('canvas',{state:'detached'});
+  assert.ok(history.includes('s stop'));
+  await p.click('#pause');await active(p);
+  bridge.write('! 1\n');await p.locator('#phase').filter({hasText:'休眠中'}).waitFor();
+  bridge.write('! 0\n');await active(p);
+  await p.click('#editor');
+  const editor=p.frameLocator('#studio iframe');
+  await editor.locator('#stage.ready').waitFor();
+  assert.equal(await editor.locator('#title').inputValue(),source.title);
+  if(source.position.clearance){
+    assert.equal(await editor.locator('#position-ratio').inputValue(),'54');
+    await editor.locator('button[data-mode=fixed]').click();
+    await editor.locator('button[data-mode=follow]').click();
+    assert.equal(await editor.locator('#position-margin').inputValue(),'6');
   }
-  await panel.locator('[data-clip="lucky"]').click();
-  await panel.waitForSelector('[data-clip="lucky"][aria-pressed=true]');
-  await panel.locator('[data-mode="fixed"]').click();
-  await until(async()=>(await state()).work.position.mode==='fixed','fixed mode');
-  await until(async()=>!(await info()).visible,'own window unobstructed');
-  console.log('PASS panel, real model, solo playback and own-window overlap');
-  const size=await app.evaluate(({screen})=>screen.getPrimaryDisplay().size);
-  const cx=Math.floor(size.width/2),cy=Math.floor(size.height/2);
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getFocusedWindow().close());
-  await until(async()=>(await info()).visible&&panel.isClosed(),'panel renderer released');
-  assert.equal((await info()).focus,false);
-  receiver=spawn('python3',['tests/x11-fixture.py','receiver'],{stdio:['ignore','pipe','inherit']});
-  receiver.stdout.on('data',buffer=>{received+=buffer;});
-  await until(()=>received.includes('ready'),'receiver');
-  async function assertOnTop(file){
-    const path=join(run,file);
-    const area='140x140+'+(cx-70)+'+'+(cy-70);
-    // Mapped windows can precede their first composited WebGL frame. Require
-    // visible pixels at the click site before accepting a click-through test.
-    const start=Date.now();
-    let colors=0;
-    do{
-      await delay(150);
-      await exec('import',['-window','root',path]);
-      const {stdout}=await exec('convert',[path,'-crop',area,'-format','%k','info:']);
-      colors=Number(stdout);
-    }while(colors<=400&&Date.now()-start<8500);
-    assert.ok(colors>400,'The figure must visibly cover the receiver at the click position. Observed colors '+colors);
-    console.log('PASS visible actor ('+colors+' colors at click position, '+(Date.now()-start)+' ms)');
-  }
-  await assertOnTop('before-click.png');
-  const overlay=actor();
-  await overlay.evaluate(()=>{
-    window.plays=[];
-    const stage=document.querySelector('main');
-    new MutationObserver(()=>window.plays.push(stage.dataset.clip)).observe(stage,{attributes:true,attributeFilter:['data-clip']});
-  });
-  const clips=()=>overlay.evaluate(()=>window.plays);
-  const played=name=>until(async()=>(await clips()).includes(name),'real clip '+name,8500);
-  await inject('left',cx,cy);
-  await until(()=>received.includes('input 1 '+cx+' '+cy),'click under the figure');
-  await played('pat');
-  await inject('left',cx,cy+25);
-  await played('lucky');
-  await inject('left',cx+96,cy);
-  await played('punchLeft');
-  await inject('right',cx,cy);
-  await played('punchRight');
-  await inject('middle',cx,cy);
-  await played('wave');
-  assert.deepEqual((await clips()).filter(c=>c!=='idle'),['pat','lucky','punchLeft','punchRight','wave']);
-  await until(()=>received.includes('input 2 '+cx+' '+cy),'middle click reached underlying window');
-  assert.equal((await info()).focus,false);
-  assert.equal((received.match(/input 1/g)??[]).length,3);
-  assert.ok(received.includes('input 3'));
-  console.log('PASS independent window received clicks through actor, observed',await clips());
-  await inject('orbit',cx,cy,1.1);
-  assert.ok(!(await clips()).includes('dizzy'));
-  await delay(450);
-  await inject('orbit',cx,cy,2.28);
-  await played('dizzy');
-  console.log('PASS 1.1 turns ignored, 2.28 turns triggered dizzy');
-  await assertOnTop('pass-through.png');
-  await app.evaluate(({app})=>app.emit('second-instance'));
-  panel=await until(()=>app.windows().find(w=>w.url().endsWith('panel.html')),'recreate panel');
-  await panel.waitForSelector('#actions button',{timeout:70000});
-  await perform('settings',{pointer:'amber'});
-  await until(async()=>(await state()).pointer==='blocked','pointer fallback');
-  await perform('settings',{pointer:'system'});
-  await perform('pause');
-  assert.equal((await state()).input,'off');
-  assert.equal((await info()).exists,false);
-  await until(()=>overlay.isClosed(),'paused overlay released');
-  await inject('left',cx,cy);await delay(600);
-  assert.equal((await info()).exists,false);
-  await perform('pause');
-  await until(async()=>(await state()).input==='ready','resume');
-  await perform('hide');
-  await perform('position',{mode:'follow',speed:820,distance:80});
-  await inject('move',cx+320,cy);
-  await until(async()=>{
-    const {bounds}=await info();
-    return Math.abs(bounds.x+bounds.width/2-(cx+240))<2;
-  },'follow standoff');
-  const chase=actor().locator('main');
-  const clipFor=async()=>chase.getAttribute('data-clip');
-  const orientation=async()=>JSON.parse(await chase.getAttribute('data-orientation'));
-  await until(async()=>await clipFor()==='idle','rest before slow travel');
-  await chase.evaluate(stage=>{
-    window.strides=[];
-    new MutationObserver(()=>window.strides.push(stage.dataset.clip))
-      .observe(stage,{attributes:true,attributeFilter:['data-clip']});
-  });
-  await inject('crawl',cx+320,cy);
-  await until(async()=>{
-    const {bounds}=await info();
-    return await clipFor()==='idle'&&Math.abs(bounds.x+bounds.width/2-(cx+300))<2;
-  },'slow travel complete');
-  assert.deepEqual(await chase.evaluate(()=>window.strides),['follow','idle']);
-  console.log('PASS one continuous run over 60 sparse mouse samples');
-  await inject('move',52,cy);
-  await until(async()=>await clipFor()==='follow'&&(await orientation())[0]<-.1,'leftward run');
-  await until(async()=>await clipFor()==='fall','real distance-triggered fall');
-  const landing=(await info()).bounds;
-  const heading=await orientation();
-  assert.ok(heading[0]<-.8&&!heading[1],'fall retains the leftward run without mirroring the rig');
-  await inject('move',size.width-44,cy);
-  await delay(570);
-  assert.equal(await clipFor(),'fall');
-  assert.deepEqual((await info()).bounds,landing);
-  assert.deepEqual(await orientation(),heading);
-  await until(async()=>await clipFor()==='follow'&&(await orientation())[0]>.1,'turn and resume pursuit');
-  assert.ok(!(await orientation())[1]);
-  await until(async()=>await clipFor()==='idle','catch up during cooldown');
-  console.log('PASS directional run, stationary fall, reversed target, recovery and cooldown');
-  await app.evaluate(({dialog,BrowserWindow})=>{
-    dialog.showOpenDialog=async()=>{
-      const actor=BrowserWindow.getAllWindows().find(win=>win.webContents.getURL().endsWith('overlay.html'));
-      if(!actor||actor.isVisible())throw new Error('actor covered the modal dialog');
-      return {canceled:true,filePaths:[]};
-    };
-  });
-  assert.deepEqual(await perform('import'),{});
-  await until(async()=>(await info()).visible,'actor reappears after canceling the picker');
-  await perform('position',{mode:'attach'});
-  await inject('move',24,28);
-  await until(async()=>{
-    const {bounds}=await info();
-    return bounds.x===0&&bounds.y===0;
-  },'screen edge attachment');
-  await until(async()=>(await actor().locator('main').evaluate(e=>e.style.transform)).includes('-55px'),'hotspot alignment');
-  console.log('PASS pointer refusal, pause/resume, follow, bind and viewport clipping');
-  receiver.kill();receiver=null;
-  await app.evaluate(({app})=>app.emit('second-instance'));
-  await until(()=>panel.evaluate(()=>!document.hidden),'resume panel');
-  await panel.locator('#editor').click();
-  const editor=await until(()=>app.windows().find(w=>w.url().endsWith('editor.html')),'open editor');
-  await editor.waitForSelector('#stage.ready',{timeout:70000});
-  assert.equal(await editor.locator('#title').inputValue(),'琴音努努');
-  assert.ok(await editor.locator('#followTools').isHidden());
-  await editor.locator('[data-mode=follow]').click();
-  const original=await editor.locator('#manifest').textContent();
-  await editor.locator('#chaseDemo').click();
-  await editor.locator('#action').filter({hasText:'fall'}).waitFor({timeout:12000});
-  assert.equal((await state()).work.position.mode,'attach','simulation should only affect the editor');
-  await editor.locator('#action').filter({hasText:'idle'}).waitFor({timeout:16000});
-  assert.equal(await editor.locator('#manifest').textContent(),original);
-  await editor.locator('#overview').click();
-  await editor.locator('[data-mode=attach]').click();
-  console.log('PASS wide preview, authored trip and unaffected desktop');
-  await editor.getByRole('button',{name:'编辑点黄衫抱币'}).click();
-  assert.equal(await editor.locator('#when-1-shape').inputValue(),'rect');
-  assert.equal(await editor.locator('#when-1-area').isVisible(),true);
-  await editor.screenshot({path:join(run,'region.png')});
-  await editor.keyboard.press('Escape');
-  await editor.getByRole('button',{name:'编辑跑得太急'}).click();
-  assert.equal(await editor.locator('#ruleTravel').inputValue(),'hold');
-  assert.equal(await editor.locator('#ruleFacing').inputValue(),'heading');
-  await editor.keyboard.press('Escape');
-  await editor.locator('#presetTab').click();
-  await editor.locator('#title').fill('琴音努努 · 桌面测试');
-  await editor.locator('#map-leftClick').selectOption('wave',{force:true});
+  await p.screenshot({path:join(out,'editor.png')});
+  await editor.locator('#title').fill(source.title+' · 本机');
   await editor.locator('#sendDesktop').click();
-  await until(async()=>(await state()).work.title==='琴音努努 · 桌面测试','apply editor');
-  assert.equal((await state()).work.events.leftClick,'wave');
-  await editor.screenshot({path:join(run,'editor.png')});
-  await editor.close();
-  await perform('settings',{size:158,fps:60});
-  console.log('PASS reopened panel, standalone editor and applied changes');
-  const invalid=join(tmp,'bad.glb');
-  await writeFile(invalid,'not a model');
-  await select([invalid]);
-  assert.ok((await perform('import')).error);
-  assert.equal((await state()).work.title,'琴音努努 · 桌面测试');
-  await select([tmp]);
-  const exported=await perform('folder');
-  assert.ok(exported.message);
-  const saved=JSON.parse(await readFile(join(tmp,'Any2Cursor','manifest.json')));
-  assert.equal(saved.events.leftClick,'wave');
-  const editedZip=join(tmp,'desktop.zip');
-  await app.evaluate(({dialog},filePath)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath});},editedZip);
-  assert.ok((await perform('export')).message);
-  const copy=await verifyInWorker(worker,await readSelection([editedZip]));
-  assert.deepEqual(copy.work,saved);
-  await select([editedZip]);
-  assert.ok((await perform('import')).message);
-  assert.equal((await state()).library.length,1);
-  const oldKey=(await state()).current;
-  if(process.env.A2C_TEST_SECOND)await copyFile(process.env.A2C_TEST_SECOND,secondZip);
-  else await packExample('../examples/miso',secondZip);
-  const secondWork=await verifyInWorker(worker,await readSelection([secondZip]));
-  const second=await exportWork(tmp,secondWork);
-  await select(packageFiles(second));
-  const imported=await perform('import');
-  assert.ok(!imported.error,imported.error);
-  assert.equal((await state()).work.title,'味噌');
-  assert.equal((await state()).library.length,2);
-  await panel.locator('#library').click();
-  await panel.screenshot({path:join(run,'library.png')});
-  await panel.getByRole('button',{name:'切换到 琴音努努 · 桌面测试'}).click();
-  await until(async()=>(await state()).current===oldKey,'restored edited work');
-  assert.equal((await state()).work.events.leftClick,'wave');
-  await perform('settings',{paused:true});
-  console.log('PASS rejection preserved work, ZIP/folder export, import deduplication, custom GLB and library switch');
+  await p.locator('#name').filter({hasText:'本机'}).waitFor({state:'attached'});
+  await p.click('#back');
+  await p.click('#export');await p.locator('#toast').filter({hasText:'已导出作品'}).waitFor();
+  await p.click('#folder');await p.locator('#toast').filter({hasText:'新建作品文件夹'}).waitFor();
+  const exported=await unpackArchive(await readFile(join(temp,'export.zip')));
+  assert.deepEqual(exported.bytes,asset.bytes);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(exported.json)),{...source,title:source.title+' · 本机'});
+  assert.deepEqual(new Uint8Array(await readFile(join(temp,'Any2Cursor','model.glb'))),asset.bytes);
+  assert.ok(history.some(line=>line.startsWith('b ')));
   await app.close();
-  ({app,panel}=await launch());
-  assert.equal((await state()).library.length,2);
-  assert.equal((await state()).current,oldKey);
-  assert.equal((await state()).work.events.leftClick,'wave');
-  assert.equal((await state()).prefs.size,158);
-  assert.equal((await state()).prefs.fps,60);
-  assert.equal((await state()).phase,'paused');
-  assert.equal((await info()).exists,false);
-  await perform('pause');
-  assert.equal((await state()).phase,'active');
-  console.log('PASS clean restart, saved preferences and no renderer exceptions');
-
-  async function openEditor(){
-    await perform('editor');
-    const window=await until(()=>app.windows().find(w=>w.url().endsWith('editor.html')),'open editor');
-    await window.waitForSelector('#stage.ready',{timeout:70000});
-    return window;
-  }
-  async function drop(paths){
-    await panel.evaluate(()=>{
-      const input=document.createElement('input');
-      input.type='file';input.id='dragSample';input.multiple=true;input.hidden=true;
-      document.body.append(input);
-    });
-    await panel.locator('#dragSample').setInputFiles(paths);
-    await panel.evaluate(()=>{
-      const input=document.getElementById('dragSample'),dataTransfer=new DataTransfer();
-      for(const file of input.files)dataTransfer.items.add(file);
-      input.remove();
-      for(const type of ['dragover','drop'])window.dispatchEvent(new DragEvent(type,{dataTransfer,cancelable:true}));
-    });
-    await until(()=>panel.evaluate(()=>!document.body.matches('.pending,.preparing')),'drop completed',45000);
-  }
-  const other=await openEditor();
-  await select([secondZip]);
-  await other.locator('#upload').click();
-  await until(async()=>await other.locator('#title').inputValue()==='味噌','read ZIP in editor');
-  assert.equal((await state()).current,oldKey);
-  await other.locator('#title').fill('新映射');
-  await other.locator('#sendDesktop').click();
-  await until(async()=>(await state()).work.title==='新映射','apply second draft');
-  assert.equal((await state()).library.length,3);
-  const draftKey=(await state()).current;
-  await other.locator('#title').fill('第二次编辑');
-  await other.locator('#sendDesktop').click();
-  await until(async()=>(await state()).work.title==='第二次编辑','apply edit in place');
-  assert.equal((await state()).current,draftKey);
-  assert.equal((await state()).library.length,3);
-  await perform('switch',oldKey);
-  await other.locator('#sendDesktop').click();
-  await other.locator('#message').filter({hasText:'桌面作品已变更'}).waitFor();
-  assert.equal((await state()).current,oldKey);
-  const draftFile=join(tmp,'draft.json');
-  const draftModel=join(tmp,'draft.glb');
-  await app.evaluate(({dialog},[json,glb])=>{
-    dialog.showSaveDialog=async(_owner,options)=>({canceled:false,filePath:options.defaultPath==='manifest.json'?json:glb});
-  },[draftFile,draftModel]);
-  await other.locator('#save').click();
-  await other.locator('#message').filter({hasText:'已导出配置'}).waitFor();
-  await other.locator('#download').click();
-  await other.locator('#message').filter({hasText:'已导出模型'}).waitFor();
-  const roundTrip=await verifyInWorker(worker,await readSelection([draftFile,draftModel]));
-  assert.equal(roundTrip.work.title,'第二次编辑');
-  assert.deepEqual(roundTrip.bytes,secondWork.bytes);
-  assert.equal((await state()).current,oldKey);
-  await other.close();
-  console.log('PASS editor ZIP import, explicit apply, same-model edits, stale editor protection');
-
-  await drop([secondZip]);
-  const switched=await state();
-  assert.equal(switched.work.title,'味噌');
-  assert.equal(switched.library.length,3);
-  await drop([invalidZip]);
-  assert.equal((await state()).current,switched.current);
-  await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:0});});
-  await perform('remove',switched.current);
-  assert.equal((await state()).current,switched.current);
-  await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1});});
-  await perform('remove',switched.current);
-  assert.equal((await state()).phase,'empty');
-  assert.equal((await state()).input,'off');
-  assert.equal((await info()).exists,false);
-  assert.equal((await state()).library.length,2);
-  await perform('switch',draftKey);
-  assert.equal((await state()).work.title,'第二次编辑');
-  await perform('pause');
-  await drop([join(second,'model.glb')]);
-  const bare=await state();
-  assert.equal(bare.work.title,'model');
-  assert.deepEqual(bare.work.events,{idle:secondWork.durations[0][0]});
-  assert.equal(bare.phase,'paused');
-  assert.equal((await info()).exists,false);
-  await until(()=>app.windows().some(w=>w.url().endsWith('editor.html')),'automatic editor for bare GLB');
-  console.log('PASS drag and drop, failed load rollback, confirmed removal, shared model retention, bare GLB');
-
-  await app.close();
-  await writeFile(join(tmp,'works','models',bare.id+'.glb'),'damaged');
-  ({app,panel}=await launch());
-  assert.equal((await state()).phase,'empty');
-  assert.ok((await state()).warning);
-  assert.equal((await state()).input,'off');
-  await perform('switch',oldKey);
-  assert.equal((await state()).work.events.leftClick,'wave');
-  await drop(packageFiles(second));
-  assert.equal((await state()).work.title,'味噌');
-  assert.equal((await state()).phase,'paused');
+  app=await launch();
+  const panel=app.p;
+  await active(panel);assert.equal(await panel.textContent('#name'),source.title+' · 本机');
+  if(source.position.clearance)assert.equal(await panel.inputValue('#size'),'192');
+  await panel.click('#library');await panel.click('#shelf button.subtle');
+  await panel.click('#confirm button[value=yes]');await panel.waitForSelector('#welcome');
+  assert.equal(await panel.textContent('#total'),'0');
   assert.deepEqual(errors,[]);
-  console.log('PASS corrupted saved model stays idle and can be recovered without losing other entries');
+  console.log('PASS',source.title,'import, real overlay, input, pause, resume, editor, export, reopen, remove');
+}catch(e){
+  if(app){
+    console.error('Panel',await app.p.locator('body').innerText().then(v=>v.slice(-360)).catch(()=>'?'));
+    console.error('Native',app.history.slice(-8),'Page',errors.slice(-8));
+    await app.p.screenshot({path:join(out,'failure.png')}).catch(()=>{});
+  }
+  throw e;
 }finally{
-  receiver?.kill();
-  if(app)await app.close().catch(()=>{});
+  await app?.close();await browser.close();await rm(temp,{force:true,recursive:true});
 }

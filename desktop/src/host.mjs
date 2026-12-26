@@ -1,98 +1,64 @@
-import {app,screen} from 'electron';
-import {join} from 'node:path';
-import {openInput} from './input.mjs';
-import {cursorStyle} from './preferences.mjs';
-import {createRuntime} from './runtime.mjs';
+import {createRuntime,overlayBox} from './runtime.mjs';
+import {decodeLine} from './input.mjs';
+import {displayAdapter} from './displays.mjs';
 import {nextDeadline,positionRate} from './cadence.mjs';
 
-export function createHost({notify,fail}){
-  const native=app.isPackaged?process.resourcesPath:
-    join(__dirname,'../native',process.platform+'-'+process.arch);
-  let active,source,timer,session,inputState='off',pointerState='system',pointerRequest='system';
-  let screens=[],due=-Infinity,lastSample=-Infinity,generation=0;
-  let stopping=Promise.resolve();
-  function status(){return {input:inputState,pointer:pointerState};}
-  function receive(event){
-    if(!session)return;
-    switch(event.type){
-      case 'ready':inputState='ready';break;
-      case 'limited':
-        inputState='limited';
-        session.push({type:'reset'});
-        pointerState=pointerRequest==='system'?'system':'blocked';
-        break;
-      case 'system':pointerState='system';break;
-      case 'blocked':pointerState='blocked';break;
-      case 'styled':pointerState=pointerRequest;break;
-      default:
-        lastSample=performance.now();
-        session.push(event);
-        return;
-    }
-    notify();
+// The native host sends a single bounded batch on its display clock.
+// Position, orientation and skeletal pose are resolved together in this view.
+export function createHost({send,stage}){
+  let layout,screen,session,asset,prefs,figure,previous,box,offset,lastInput,due;
+  function rebase(){
+    session=previous=box=offset=null;
+    lastInput=due=-Infinity;
   }
-  function tick(){
-    try{
-      if(!active||!session)return;
-      source?.drain();
-      const now=performance.now();
-      if(now>=due-1){
-        const mode=active.model.work.position.mode;
-        session.poll(now,now-lastSample>50);
-        due=nextDeadline(due,now,positionRate(mode,active.prefs.fps));
-        active.actor.present(session.frame(now),screens,active.prefs,now);
-      }
-      timer=setTimeout(tick,Math.max(1,Math.round(due-performance.now())));
-    }catch{
-      void stop();
-      fail('桌面输入或渲染中断，请尝试重新启动角色。');
+  function configure(next,model,settings){
+    if(next!==figure){
+      figure?.destroy();
+      figure=next;
     }
+    asset=model;prefs=settings;
+    figure.fps(prefs.fps);
+    rebase();
   }
-  function stop(){
-    clearTimeout(timer);timer=null;
-    active?.actor.hide();active=null;session=null;generation++;
-    inputState='off';pointerRequest=pointerState='system';
-    const old=source;source=null;
-    if(old){
-      try{stopping=Promise.resolve(old.stop()).catch(()=>{});}
-      catch{stopping=Promise.resolve();}
+  function tick(batch,now){
+    if(!figure||!screen)return;
+    const [pointer,...events]=batch.split('\n');
+    const [x,y]=pointer.split(' ').map(Number);
+    screen.setCursor({x,y});
+    if(!session)session=createRuntime(screen,asset,prefs,now);
+    for(const line of events){
+      const event=decodeLine(line);
+      if(!event)continue;
+      lastInput=now;session.push(event);
     }
-    return stopping;
+    if(asset.work.position.mode==='fixed'&&now<due-1)return;
+    due=nextDeadline(due,now,positionRate(asset.work.position.mode,prefs.fps));
+    session.poll(now,now-lastInput>50);
+    const frame=session.frame(now),play=frame.playback;
+    const b=overlayBox(frame,screen.getAllDisplays(),prefs.size);
+    if(!b)return;
+    const bounds=screen.physicalBox(frame.display.id,b).join(' ');
+    if(bounds!==box){send('bounds '+bounds);box=bounds;}
+    if(offset?.dx!==b.dx||offset?.dy!==b.dy){
+      stage.style.transform='translate('+b.dx+'px,'+b.dy+'px)';
+      offset=b;
+    }
+    figure.orient(frame.yaw,!!play.mirrorX);
+    const changed=previous?.clip!==play.clip||previous?.loop!==play.loop||previous?.startedMs!==play.startedMs;
+    if(changed)figure.play(play.clip,play.loop,play.elapsedMs??Math.max(0,now-play.startedMs),previous ? .11 : 0);
+    if(changed||previous.rate!==play.rate)figure.setRate(play.rate);
+    previous=play;
+    if(typeof __A2C_TEST__!=='undefined'&&__A2C_TEST__)stage.dataset.frame=JSON.stringify(frame);
+    figure.render(now);
   }
-  async function configure(model,settings,actor,reset=true){
-    if(!actor?.valid||settings.paused){await stop();return;}
-    await stopping;
-    const changed=!active||actor!==active.actor||reset;
-    const fresh=!active;
-    active={model,prefs:settings,actor};
-    if(changed){
-      screens=screen.getAllDisplays();
-      session=createRuntime(screen,model,settings,performance.now());
-      lastSample=-Infinity;
-    }
-    const desired=cursorStyle(settings,model.work);
-    if(fresh){
-      const serial=++generation;
-      inputState='starting';
-      try{
-        // Linux exists only in the isolated integration fixture. The four
-        // distributed targets always load the binary beside their own ASAR.
-        const test=__A2C_X11_TEST__&&process.platform==='linux'?
-          ['python3',join(__dirname,'../../tests/x11-input.py')]:null;
-        source=openInput(native,join(__dirname,'images'),e=>{if(serial===generation)receive(e);},test);
-      }catch{inputState='limited';}
-    }
-    if(fresh||desired!==pointerRequest){
-      pointerRequest=desired;
-      if(!source)pointerState=desired==='system'?'system':'blocked';
-      else{
-        try{source.style(desired);}
-        catch{source.style('system');pointerState='blocked';}
-      }
-    }
-    clearTimeout(timer);
-    due=-Infinity;
-    tick();
-  }
-  return {stop,configure,status};
+  return {
+    screens(next){
+      if(layout===next)return;
+      layout=next;screen=displayAdapter(JSON.parse(layout));rebase();
+    },
+    use(next,{work,durations,prefs}){configure(next??figure,{work,durations},prefs);},
+    prefs(next){prefs=next;figure.fps(prefs.fps);due=-Infinity;},
+    tick,rebase,
+    stop(){figure?.destroy();figure=asset=null;rebase();}
+  };
 }

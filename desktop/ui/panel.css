@@ -149,3 +149,13 @@ body.waiting .loaded,body.empty .loaded{display:none}
 .preparing,.pending{cursor:progress}
 .preparing button:not(#quit),.pending button:not(#quit){pointer-events:none}
 @media(max-height:665px){.formats h2{margin-top:14px}.choose{margin:18px 0 24px}}
+#studio:not([hidden]){display:grid;grid-template-rows:46px 1fr;position:fixed;inset:0;background:#f7f8f6;z-index:12}
+#studio>div{display:flex;align-items:center;gap:16px;padding:4px 16px;background:white;border-bottom:1px solid var(--line)}
+#studio iframe{width:100%;height:100%;border:0}
+#confirm{max-width:min(420px,90vw);padding:20px;overflow-wrap:anywhere}
+#confirm form{display:flex;justify-content:flex-end;gap:12px}
+#confirm{border:1px solid var(--line);border-radius:16px;color:var(--ink)}
+#confirm::backdrop{background:#173c364d}
+#confirm p{margin-bottom:20px}
+.pending #confirm button{pointer-events:auto}
+#confirm button[value=yes]{color:#a63725}

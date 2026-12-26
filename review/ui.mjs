@@ -3,7 +3,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {makeRenderer} from './software.mjs';
 import validate from './dist/validate.cjs';
 import {inspect,checkWork} from './contract.mjs';
-import {createPlayer,nextYaw} from './behavior.mjs';
+import {createPlayer,nextYaw,followDistance} from './behavior.mjs';
 import {createAnimator} from './animation.mjs';
 import {referenceSize} from './region.mjs';
 import {orbitConfig} from './orbit.mjs';
@@ -129,25 +129,39 @@ function renderPosition(){
     b.setAttribute('aria-pressed',String(b.dataset.mode===p.mode));
   el('params').replaceChildren();
   el('status').textContent=labels[p.mode];
-  function slider(key,title,min,max,scale,unit) {
+  function hint(){
+    el('positionHint').textContent={
+      attach:'靠近边缘时模型会被裁切，点击位置保持不变。',
+      fixed:'模型停在预览区的指定比例位置，仍响应所有已绑定的事件。',
+      follow:p.mode==='follow'?'当前预览停距 '+followDistance(p,current.size)+' DIP。移入停距后，角色会原地等候。':''
+    }[p.mode];
+  }
+  function slider(key,title,min,max,scale,unit,object=p) {
     const label=document.createElement('label'),caption=document.createElement('span');
     const input=document.createElement('input');
     input.id='position-'+key;input.type='range';input.min=min;input.max=max;
-    input.value=Math.round(p[key]*scale);
-    const update=()=>caption.textContent=title+'　'+Math.round(p[key]*scale)+unit;
-    input.oninput=()=>{p[key]=Number(input.value)/scale;clearOrbit();if(key==='distance')showOrbitTools();update();refresh();};
+    input.value=Math.round(object[key]*scale);
+    const update=()=>caption.textContent=title+'　'+Math.round(object[key]*scale)+unit;
+    input.oninput=()=>{object[key]=Number(input.value)/scale;clearOrbit();showOrbitTools();hint();update();refresh();};
     update();label.append(caption,input);el('params').append(label);
   }
   if(p.mode==='follow'){
-    slider('speed','速度',60,2400,1,' DIP/s');slider('distance','停留距离',0,240,1,' DIP');
+    slider('speed','速度',60,2400,1,' DIP/s');slider('distance',p.clearance?'最小停距':'停留距离',0,240,1,' DIP');
+    const label=document.createElement('label'),check=document.createElement('input');
+    check.type='checkbox';check.id='position-clearance';check.checked=!!p.clearance;
+    check.onchange=()=>{
+      if(check.checked)p.clearance={ratio:.54,margin:6};else delete p.clearance;
+      renderPosition();
+    };
+    label.append(check,'随角色大小调整停距');el('params').append(label);
+    if(p.clearance){
+      slider('ratio','尺寸比例',0,80,100,'%',p.clearance);
+      slider('margin','额外留白',0,32,1,' DIP',p.clearance);
+    }
   } else if(p.mode==='fixed'){
     slider('x','水平',0,100,100,'%');slider('y','垂直',0,100,100,'%');
   } else el('params').textContent='模型中心与指针热点保持重合。';
-  el('positionHint').textContent={
-    attach:'靠近边缘时模型会被裁切，点击位置保持不变。',
-    fixed:'模型停在预览区的指定比例位置，仍响应所有已绑定的事件。',
-    follow:'模型按设定速度靠近指针。进入停留距离后停止追赶。'
-  }[p.mode];
+  hint();
   clearOrbit();showOrbitTools();refresh();
 }
 function release(root){
@@ -177,8 +191,7 @@ async function prepare(bytes,manifest,title){
     offset.add(root);pivot.add(offset);
     const animator=createAnimator(root,gltf.animations,names);
     const durations=new Map(gltf.animations.map((clip,i)=>[names[i],clip.duration*1000]));
-    // Keep the original orbit radius. Interaction regions instead use the
-    // projected desktop framing square, even in an enlarged editor view.
+    // Use the projected desktop reference square, independent of zoom.
     const size=modelRadius*side/radius;
     return {work,bytes,pivot,animator,durations,names,size,original:{...work.events}};
   }catch(e){release(root);throw e;}
@@ -267,13 +280,18 @@ function resize(){
   el('orbitGuide').style.width=2*guideRadius*zoom+'px';
   shadow.style.width=118*zoom+'px';shadow.style.height=16*zoom+'px';
   center={x:viewport.width*.5,y:viewport.height*.5};
-  pointer={x:center.x+Math.min(72,current.work.position.distance??0),y:center.y};
+  pointer={x:center.x+(following?followDistance(current.work.position,current.size):0),y:center.y};
 }
 function place(node,x,y){
   node.style.transform='translate3d('+x*zoom+'px,'+y*zoom+'px,0) translate(-50%,-50%)';
 }
 function eventName(id){
   return Object.hasOwn(titles,id)?titles[id]:id;
+}
+function orbitRadius(){
+  // Size-aware follow uses the same reference square as the desktop.
+  // Keep the original bounding sphere for previously authored previews.
+  return current.work.position.clearance?current.size/2:modelRadius;
 }
 function showOrbitTools(){
   const {work}=current,attached=work.position.mode==='attach';
@@ -309,13 +327,13 @@ function showOrbitTools(){
   if(!guide)return;
   el('orbitLabel').textContent=guide.label;
   const {minRadius,maxRadius,unit,direction,withinMs,degrees}=guide.options;
-  const scale=unit==='dip'?1:modelRadius;
+  const scale=unit==='dip'?1:orbitRadius();
   const margin=(maxRadius-minRadius)*.18;
   const follow=current.work.position;
-  const preferred=follow.mode==='follow'?Math.min(.9*modelRadius,.92*follow.distance):.9*modelRadius;
+  const limit=follow.mode==='follow'?followDistance(follow,current.size):Infinity;
+  const preferred=Math.min(.9*orbitRadius(),.92*limit);
   guideRadius=T.MathUtils.clamp(preferred,(minRadius+margin)*scale,(maxRadius-margin)*scale);
-  if(follow.mode==='follow'&&follow.distance>minRadius*scale)
-    guideRadius=Math.min(guideRadius,(follow.distance+minRadius*scale)*.5);
+  if(limit>minRadius*scale)guideRadius=Math.min(guideRadius,(limit+minRadius*scale)*.5);
   el('orbitGuide').style.width=2*guideRadius*(zoom??1)+'px';
   const dir={either:'顺逆均可',cw:'顺时针',ccw:'逆时针'}[direction];
   guide.button=({360:'演示一圈',720:'演示两圈'})[degrees]??'演示 '+degrees+'°';
@@ -328,7 +346,7 @@ function clearOrbit(){
   player?.clearOrbit();
 }
 function motionSample(buttonMask=0){
-  const target=current.work.position.mode==='attach'?null:{center,radius:modelRadius,size:current.size};
+  const target=current.work.position.mode==='attach'?null:{center,radius:orbitRadius(),size:current.size};
   return {point:pointer,buttons:buttonMask,target};
 }
 function demonstrate(kind){
@@ -384,7 +402,7 @@ function replay(now){
   }
   if(d.index!==d.steps.length)return;
   // Keep the simulated pointer visible without inventing further movement.
-  if(d.kind==='chase'&&Math.hypot(pointer.x-center.x,pointer.y-center.y)>current.work.position.distance+1e-6)return;
+  if(d.kind==='chase'&&Math.hypot(pointer.x-center.x,pointer.y-center.y)>followDistance(current.work.position,current.size)+1e-6)return;
   demonstration=null;
 }
 function drawOrbit(now,playing){
@@ -439,7 +457,7 @@ function monitor(now){
 }
 function advancePlayer(at,dt){
   if(demonstration)replay(at);
-  center=player.travel(at,center,pointer,viewport,dt);
+  center=player.travel(at,center,pointer,viewport,dt,current.size);
   return player.tick(at,sampled?motionSample():{target:null});
 }
 function previewFrame(now,elapsed){
@@ -467,15 +485,16 @@ function frame(){
     current.pivot.rotation.y=current.yaw;
     current.pivot.scale.x=(playing.mirrorX?-1:1)*current.pivot.scale.y;
     animator.update(dt/1000);
-    if(previousPlayback!==playing){
-      if(!playing.loop||!previousPlayback?.loop||previousPlayback.clip!==playing.clip||
-          previousPlayback.startedMs!==playing.startedMs)
-        animator.play(playing.clip,playing.loop,Math.max(0,now-playing.startedMs));
+    const changed=previousPlayback?.clip!==playing.clip||previousPlayback?.loop!==playing.loop||
+      previousPlayback?.startedMs!==playing.startedMs;
+    if(changed)animator.play(playing.clip,playing.loop,playing.elapsedMs??Math.max(0,now-playing.startedMs));
+    if(changed||previousPlayback.rate!==playing.rate)animator.setRate(playing.rate);
+    if(changed||previousPlayback.event!==playing.event){
       for(const [id,row] of activeRows)row.classList.toggle('active',id===playing.event);
       studio.active(playing.event);
       el('action').textContent=(preview?'试播 · ':'')+eventName(playing.event)+' → '+playing.clip;
-      previousPlayback=playing;
     }
+    previousPlayback=playing;
     drawOrbit(now,playing);
     monitor(now);
     place(canvas,center.x,center.y);place(shadow,center.x,center.y+49);
@@ -599,7 +618,9 @@ async function main(){
   for(const button of document.querySelectorAll('[data-mode]'))
     button.onclick=()=>{
       if(current.work.position.mode===button.dataset.mode)return;
-      current.work.position={...defaults[button.dataset.mode]};
+      current.positions??={};
+      current.positions[current.work.position.mode]=current.work.position;
+      current.work.position=structuredClone(current.positions[button.dataset.mode]??defaults[button.dataset.mode]);
       renderPosition();resize();reset();
     };
   el('cursor').onchange=e=>{

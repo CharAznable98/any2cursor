@@ -18,6 +18,7 @@ export const buttons={left:'左键',right:'右键',middle:'中键'};
 export const metrics={
   speed:'移动速度 · DIP/s', acceleration:'加速度 · DIP/s²', direction:'方向 · °',
   distance:'模型距离 · DIP', radiusRatio:'距离 ÷ 模型半径',offsetX:'相对模型 X · DIP',offsetY:'相对模型 Y · DIP',
+  chaseLag:'超出停距 · DIP',chaseTravel:'本次追赶路程 · DIP',actorSpeed:'角色速度 · DIP/s',
   x:'指针 X · DIP',y:'指针 Y · DIP',dx:'水平位移 · DIP',dy:'垂直位移 · DIP',
   velocityX:'水平速度 · DIP/s',velocityY:'垂直速度 · DIP/s',
   idleMs:'无操作时长 · ms',stillMs:'指针静止 · ms',movingMs:'连续移动 · ms',chasingMs:'连续追赶 · ms',

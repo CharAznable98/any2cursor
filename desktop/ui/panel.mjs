@@ -1,9 +1,11 @@
 import {createFigure} from './figure.mjs';
 import {readWorkFiles} from '../../review/files.mjs';
 import {positions as defaults,clipLabel} from '../../review/author.mjs';
+import {followDistance} from '../../review/behavior.mjs';
 import {titles} from '../../review/events.mjs';
 import {orbitConfig} from '../../review/orbit.mjs';
-const api=window.a2cPanel;
+import {createPanel} from '../src/main.mjs';
+const api=createPanel();
 const el=id=>document.getElementById(id);
 const descriptions={
   follow:'角色向指针靠近，进入停留距离后停下。',
@@ -115,9 +117,17 @@ function slider(key,text,min,max,scale,suffix){
   input.type='range';input.min=min;input.max=max;input.id=key;
   row.className='slider';row.htmlFor=key;row.append(name,input,output);
   setSlider(input,Math.round(state.work.position[key]*scale),suffix);
-  input.oninput=()=>setSlider(input,input.value,suffix);
+  input.oninput=()=>{
+    setSlider(input,input.value,suffix);
+    if(key==='distance')distanceHint(state.prefs.size,+input.value);
+  };
   input.onchange=()=>run('position',{...state.work.position,[key]:Number(input.value)/scale});
   el('params').append(row);
+}
+function distanceHint(size,distance=state.work.position.distance){
+  const p=state.work.position;
+  if(p.mode==='follow'&&p.clearance)
+    el('modeHint').textContent='随角色大小调整，当前停距 '+followDistance({...p,distance},size)+' DIP。';
 }
 function options(){
   const mode=state.work.position.mode;
@@ -127,7 +137,8 @@ function options(){
   el('modeHint').textContent=descriptions[mode];
   if(mode==='follow'){
     slider('speed','跟随速度',60,2400,1,' DIP/s');
-    slider('distance','停留距离',0,240,1,' DIP');
+    slider('distance',state.work.position.clearance?'最小停距':'停留距离',0,240,1,' DIP');
+    distanceHint(state.prefs.size);
   }
   if(mode==='fixed'){
     slider('x','水平位置',0,100,100,'%');
@@ -213,7 +224,7 @@ async function loadModel(id){
       el('fps').hidden=true;el('cpu').hidden=false;
     }
     if(!await figure.load(payload)||ticket!==modelRevision)return;
-    figure.setVisible(!document.hidden);
+    syncPreview();
     el('unavailable').hidden=true;
     resetView();
     showActions(state);
@@ -265,6 +276,7 @@ function render(next){
   el('bindings').textContent=Object.keys(work.events).length+' 项事件绑定 · '+
     (work.rules?.length?work.rules.length+' 条自定义规则':'设置手势条件和动画');
   setSlider(el('size'),prefs.size,' DIP');
+  distanceHint(prefs.size);
   el('pointer').value=prefs.pointer;
   for(const b of buttons)b.setAttribute('aria-pressed',String(prefs.fps===Number(b.dataset.fps)));
   const changed=modelId!==id;
@@ -293,7 +305,7 @@ for(const b of modes)b.onclick=()=>{
   if(state.work.position.mode!==mode)run('position',history[mode]??defaults[mode]);
 };
 for(const b of buttons)b.onclick=()=>run('settings',{fps:Number(b.dataset.fps)});
-el('size').oninput=e=>setSlider(e.target,e.target.value,' DIP');
+el('size').oninput=e=>{setSlider(e.target,e.target.value,' DIP');distanceHint(+e.target.value);};
 el('size').onchange=e=>run('settings',{size:Number(e.target.value)});
 el('pointer').onchange=e=>run('settings',{pointer:e.target.value});
 el('resetView').onclick=resetView;
@@ -313,13 +325,19 @@ canvas.onkeydown=e=>{
   }
 };
 let busy=false;
+function syncPreview(){
+  figure?.setVisible(!busy&&!document.hidden&&el('studio').hidden);
+}
+// The editor covers the whole panel and owns its own renderer. Stop the
+// covered canvas even when the system still reports the window as visible.
+new MutationObserver(syncPreview).observe(el('studio'),{attributeFilter:['hidden']});
 api.busy(value=>{
   busy=value;
-  figure?.setVisible(!busy&&!document.hidden);
+  syncPreview();
   document.body.classList.toggle('preparing',busy);
   if(busy)el('status').textContent='正在准备桌面角色…';
   else api.snapshot().then(render);
 });
-document.addEventListener('visibilitychange',()=>figure?.setVisible(!busy&&!document.hidden));
+document.addEventListener('visibilitychange',syncPreview);
 api.subscribe(render);
 api.snapshot().then(render);

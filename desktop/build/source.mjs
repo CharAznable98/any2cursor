@@ -13,7 +13,7 @@ const files=['LICENSE','BUILD.md','spec/manifest.schema.json','spec/ports.ts','d
   'desktop/.gitignore','desktop/README.md','review/package-lock.json','review/.gitignore'];
 for(const sub of ['assets','build','native','src','ui','tests']){
   for(const file of (await readdir(join(root,sub))).sort()){
-    if(/\.(?:c|m|h|mjs|cjs|py|svg|txt|html|css|md)$/.test(file))files.push('desktop/'+sub+'/'+file);
+    if(/\.(?:c|cpp|m|h|mjs|cjs|py|svg|txt|html|css|md)$/.test(file))files.push('desktop/'+sub+'/'+file);
   }
 }
 for(const name of ['animation','author','behavior','build','contract','desktop','events','example','files','manifest',

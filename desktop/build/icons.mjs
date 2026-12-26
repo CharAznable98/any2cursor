@@ -29,12 +29,13 @@ function icns(){
   const sizes={icp4:16,icp5:32,icp6:64,ic07:128,ic08:256,ic09:512,ic10:1024,ic11:32,ic12:64,ic13:256,ic14:512};
   return chunk('icns',Buffer.concat(Object.entries(sizes).map(([id,n])=>chunk(id,png('icon',n)))));
 }
-export function icons(){
-  const path='out/app/images/';
+export function icons(directory='out/app'){
+  const path=directory+'/images/';
   mkdirSync(path,{recursive:true});
-  for(const [file,icon,size] of [['icon','icon',256],['tray','icon',32],['trayTemplate','tray',18],
+  for(const [file,icon,size] of [['icon','icon',108],
     ['trayTemplate@2x','tray',36],['amber','amber',96],['crosshair','crosshair',96]]){
     writeFileSync(path+file+'.png',png(icon,size));
   }
+  if(directory!=='out/app')return;
   writeFileSync('out/icon.ico',ico());writeFileSync('out/icon.icns',icns());
 }

@@ -124,3 +124,24 @@ test('region shape, extent, bounds and extraneous properties are validated befor
   const {width,...partial}=region;
   assert.throws(()=>valid(partial),{code:'SCHEMA'});
 });
+
+test('adaptive clearance and stride have explicit bounds and only alter opted-in follow loops',()=>{
+  const position={mode:'follow',speed:600,distance:62};
+  const stride={length:1.75,minRate:.75,maxRate:1.35};
+  const running=rule({event:'chasing'},{play:'loop',stride});
+  assert.deepEqual(check({position}).position,position);
+  for(const clearance of [{ratio:0,margin:0},{ratio:.8,margin:32}]){
+    const result=check({position:{...position,clearance},rules:[running]});
+    assert.deepEqual(result.position.clearance,clearance);
+    assert.deepEqual(result.rules[0].stride,stride);
+  }
+  for(const clearance of [{ratio:.5},{ratio:.81,margin:1},{ratio:-.01,margin:2},{ratio:.3,margin:32.1},
+    {ratio:.5,margin:1.5},{ratio:.5,margin:-1}]){
+    assert.throws(()=>check({position:{...position,clearance}}),{code:'SCHEMA'});
+  }
+  assert.throws(()=>check({position:{mode:'attach',clearance:{ratio:.5,margin:5}}}),{code:'SCHEMA'});
+  for(const extra of [{play:'once'},{play:undefined},{stride:{...stride,length:0}},
+     {stride:{...stride,minRate:1.1}},{stride:{...stride,maxRate:4.1}},{stride:{length:1}}]){
+    assert.throws(()=>check({position,rules:[{...running,...extra}]}),{code:'SCHEMA'});
+  }
+});

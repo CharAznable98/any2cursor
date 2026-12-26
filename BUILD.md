@@ -4,11 +4,13 @@
 
 使用 Node.js 22.14+ 和 npm。Windows 准备 Zig 0.14.1 并将 `zig` 加入 PATH，或以环境变量 `ZIG` 指向其可执行文件。Mac 本机使用 Xcode Command Line Tools 提供的 clang 和 codesign。两个工作目录各自有依赖锁。
 
+Windows 10/11 使用系统的 [WebView2 常青版运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。编译 Windows 目标时，`desktop/build/webview2.mjs` 用 curl 从 NuGet 下载 Microsoft.Web.WebView2 1.0.3537.50，检查整包及所用文件的 SHA-256，只提取头文件、两种架构的加载器和许可。离线构建可把 `WEBVIEW2_SDK` 指向该版本 NuGet 包解压后的根目录。macOS 13+ 使用系统的 AppKit 和 WebKit。
+
 ```sh
 cd review
 npm ci --ignore-scripts
 cd ../desktop
-npm ci
+npm ci --ignore-scripts
 npm run dev
 ```
 
@@ -16,16 +18,18 @@ npm run dev
 
 同系统同架构构建时，运行 `npm run package` 和 `npm run verify`。指定架构时两条命令都加上同一个目标，例如 `npm run package -- win32-x64` 和 `npm run verify -- win32-x64`。解包目录在 `desktop/out/bundles/`，ZIP 和校验和在 `desktop/release/`。每次打包都会重建生产代码，排除测试输入源。
 
-跨平台构建需要支持 macOS 符号链接的 Unix 文件系统、Zig 0.14.1 和 apple-codesign 0.29.0 的 `rcodesign`。可通过 `RCODESIGN` 指定路径。`ELECTRON_ZIP_DIR` 可指向已验证的 Electron 官方运行时压缩包所在目录。文件名沿用 Electron Release，版本以 package.json 为准。工具链齐全后运行以下命令。
+交叉构建需要 Zig 0.14.1 和 apple-codesign 0.29.0 的 `rcodesign`。可用 `ZIG` 和 `RCODESIGN` 指定路径。Linux 上的 macOS 构建使用 `desktop/native/appkit-abi.h` 的声明和 `desktop/build/apple.mjs` 生成的链接桩，不复制系统框架。工具链齐全后运行以下命令。
 
 ```sh
 npm run package -- --all
 npm run verify -- --all
 ```
 
+每个平台和架构单独限制为 **5,000,000 字节**。打包和复核都会检查整个 ZIP 的字节数及解压后所有文件的字节总和，含应用、加载器、输入助手、图标、签名及许可。作品 ZIP、用户数据和系统运行时单独管理。
+
 ## 独立发布作品
 
-控制面板「导出作品」生成的 ZIP 可直接分发。作者也可以从源码打包，无需启动 Electron。请先按上文安装两份依赖，单独打包作品时均可用 `npm ci --ignore-scripts`。在 `desktop` 下运行以下两条命令，按实际情况替换目录和文件名。
+控制面板「导出作品」生成的 ZIP 可直接分发。作者也可以从源码打包，无需启动桌面应用。请先按上文安装两份依赖，单独打包作品时均可用 `npm ci --ignore-scripts`。在 `desktop` 下运行以下两条命令，按实际情况替换目录和文件名。
 
 ```sh
 npm run work -- pack ../my-work ./release/MyWork.zip
@@ -84,11 +88,11 @@ node --test scripts/release/*.test.mjs
 node scripts/release/build.mjs 1.0.0
 ```
 
-只取 `desktop/release/publish/` 中的文件。需要在 Linux x86_64 上准备工具时，可运行 `bash scripts/release/toolchain.sh /tmp/any2cursor-tools`，目标目录需尚未存在。把 `ZIG`、`RCODESIGN`、`ELECTRON_ZIP_DIR` 分别指向该目录下的 `ziglang/zig`、`rcodesign` 和该目录本身。
+只取 `desktop/release/publish/` 中的文件。需要在 Linux x86_64 上准备工具时，可运行 `bash scripts/release/toolchain.sh /tmp/any2cursor-tools`，目标目录需尚未存在。把 `ZIG`、`RCODESIGN` 分别指向该目录下的 `ziglang/zig` 和 `rcodesign`。
 
 ## 验证
 
 - 在 `review/` 和 `desktop/` 分别运行 `npm test`。完整开发仓库还可以在 `review/` 运行 `python3 check_browser.py` 检查独立浏览器演示页。
 - Windows 下可用 Zig 编译光标热点测试，运行 `zig cc -O2 tests/windows-cursor.c -luser32 -lgdi32 -o out/cursor-test.exe` 和 `.\out\cursor-test.exe`。它创建临时私有光标，覆盖两种样式和 14 个系统角色，不修改系统方案。
-- Linux 的独立 X11 测试需要新建的空白显示、合成窗口管理器、Python 3、Tk、libX11、libXtst 和 ImageMagick。仅在隔离显示中设置 `A2C_ISOLATED_DISPLAY` 为当前测试 DISPLAY 值，`A2C_ELECTRON` 为 Linux Electron 程序完整路径。如使用独立主工程源码，需设置 `A2C_TEST_WORK` 与 `A2C_TEST_SECOND`，分别指向琴音努努和味噌作品 ZIP 的绝对路径。完整仓库默认使用对应示例目录。执行 `npm run integration`，也可设置 `A2C_CPU=1` 禁用 WebGL 检查兼容路径。测试会发送真实鼠标操作，切勿指向个人桌面。
-- 四个应用包均不包含 Linux 测试脚本。目标系统实机验收请按[检查清单](docs/04-validation.md)操作。
+- Linux 集成检查 需要 C 编译器和 Chromium（默认 `/usr/bin/chromium`，可用 `CHROMIUM` 指定）。在 `desktop/` 运行 `npm run integration`。测试将两个浏览器页面接入实际的 C 消息处理和文件存储，模拟操作系统的窗口、托盘和鼠标输入。默认使用内存生成的模型。用 `A2C_TEST_WORK=/绝对路径/Kotone-Nunu-Cursor.zip` 可额外检查放大、点击区域、可变步频与编辑器。用 `A2C_WEBKIT=1` 和 `A2C_WEBKIT_BIN` 可改用与 Playwright 锁定版本一致的 WebKit 启动程序。
+- 测试输出写在 `desktop/out/integration/` 和 `desktop/test-runs/`，不随主程序分发。真实透明窗口、点击穿透、鼠标样式恢复及混合缩放仍需按[目标系统验收清单](docs/04-validation.md)实测。

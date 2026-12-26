@@ -2,7 +2,7 @@
 export type Point = Readonly<{ x: number; y: number }>
 export type Position =
   | { mode: 'attach' }
-  | { mode: 'follow'; speed: number; distance: number }
+  | { mode: 'follow'; speed: number; distance: number; clearance?: {ratio: number; margin: number} }
   | { mode: 'fixed'; x: number; y: number }
 
 export type Button = 'left' | 'right' | 'middle'
@@ -16,6 +16,7 @@ export type Signal = EventName | 'motion' | 'scroll' | 'chasing' | 'freeChase'
 export type Mappings = { idle: string } & Partial<Record<Exclude<EventName, 'idle'>, string>>
 export type Metric =
   | 'speed' | 'acceleration' | 'direction' | 'distance' | 'radiusRatio'
+  | 'chaseLag' | 'chaseTravel' | 'actorSpeed'
   | 'offsetX' | 'offsetY' | 'x' | 'y' | 'dx' | 'dy' | 'velocityX' | 'velocityY'
   | 'idleMs' | 'stillMs' | 'movingMs' | 'chasingMs' | 'leftMs' | 'rightMs'
   | 'middleMs' | 'stateMs' | 'orbitDegrees' | 'wheelY'
@@ -67,8 +68,11 @@ export type Rule = {
   priority?: number
   cooldownMs?: number
 } & (
-  | { clip: string; play?: 'once' | 'loop'; setState?: string; facing?: 'pointer' | 'heading' | 'mirror'; holdPosition?: boolean }
-  | { clip?: never; play?: 'once'; setState: string }
+  | ({ clip: string; setState?: string; facing?: 'pointer' | 'heading' | 'mirror' } & (
+      | { play?: 'once'; holdPosition?: boolean; stride?: never }
+      | { play: 'loop'; holdPosition?: false; stride?: {length: number; minRate: number; maxRate: number} }
+    ))
+  | { clip?: never; play?: 'once'; setState: string; stride?: never }
 )
 export type Work = {
   title: string
@@ -97,6 +101,8 @@ export type Playback = Readonly<{
   clip: string
   loop: boolean
   startedMs: number
+  rate?: number
+  elapsedMs?: number // Accumulated clip time, including previous playback rates
   holdPosition?: boolean
   facePointer?: boolean
   keepHeading?: boolean
@@ -118,7 +124,7 @@ export type Diagnostics = Readonly<{
   log: readonly Reaction[]
   rules: readonly RuleStatus[]
 }>
-/** Optional projected reference size for region tests. Defaults to twice the orbit radius. */
+/** Optional reference size in DIP for regions, follow distance and stride. Defaults to twice the orbit radius. */
 export type Target = Readonly<{ center: Point; radius: number; size?: number }>
 export type PlayerSample = Readonly<{
   point?: Point
@@ -128,7 +134,7 @@ export type PlayerSample = Readonly<{
   target?: Target | null
 }>
 export interface EventPlayer {
-  travel(atMs: number, center: Point, pointer: Point, viewport: {width: number; height: number}, dtMs: number): Point
+  travel(atMs: number, center: Point, pointer: Point, viewport: {width: number; height: number}, dtMs: number, size?: number): Point
   input(type: Input['type'], atMs: number, sample?: PlayerSample): void
   tick(atMs: number, sample?: PlayerSample): Playback
   inspect(): Diagnostics
@@ -172,7 +178,9 @@ export declare function createPlayer(work: unknown, durations: ReadonlyMap<strin
 export declare function createSession(work: unknown, durations: ReadonlyMap<string, number>,
   display: Display, radius: number, startMs?: number, origin?: Point): DesktopSession
 export declare function step(position: Position, previous: Point, pointer: Point,
-  viewport: Pick<Display, 'width' | 'height'>, dtMs: number): Point
+  viewport: Pick<Display, 'width' | 'height'>, dtMs: number, size?: number): Point
+export declare function followDistance(position: Extract<Position, {mode: 'follow'}>, size?: number): number
+export declare function initialPoint(position: Position, home: Pick<Display, 'width' | 'height'>, pointer: Point, radius: number): Point
 export declare function windowsPoint(pointPx: Point, originPx: Point, scale: number): Point
 export declare function macPoint(pointPt: Point, screenMinX: number, screenMaxY: number): Point
 

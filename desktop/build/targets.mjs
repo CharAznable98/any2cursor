@@ -16,5 +16,5 @@ export function run(program,args,options={}){
   execFileSync(program,args,{cwd:root,stdio:'inherit',...options});
 }
 export function nativeFile(target){
-  return 'out/native/'+target+(target.startsWith('win32')?'/A2CMouse.exe':'/A2CMouse.node');
+  return 'out/native/'+target+(target.startsWith('win32')?'/Any2Cursor.exe':'/Any2Cursor');
 }

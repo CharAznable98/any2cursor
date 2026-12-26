@@ -1,3 +1,4 @@
+import {enforceBudget} from '../../desktop/build/budget.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
@@ -19,6 +20,7 @@ async function describe(dir,name){
   const path=join(dir,name);
   const stats=await lstat(path);
   assert.ok(stats.isFile()&&stats.size>0,'需要非空文件 '+name);
+  if(apps.includes(name))enforceBudget(name,stats.size);
   const hash=createHash('sha256');
   for await(const chunk of createReadStream(path))hash.update(chunk);
   return {name,size:stats.size,digest:'sha256:'+hash.digest('hex')};

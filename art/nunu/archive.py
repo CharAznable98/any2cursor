@@ -48,7 +48,7 @@ if '--source' in sys.argv:
     pack('Kotone-Nunu-Source.zip',sources())
     sys.exit(0)
 
-# The artwork can be built without Electron. When the desktop release is
+# The artwork can be built without the desktop host. When the desktop release is
 # available, embed that exact ZIP, including its canonical manifest format.
 cursor_name='Kotone-Nunu-Cursor.zip'
 cursor_zip=release/cursor_name

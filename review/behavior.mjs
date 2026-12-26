@@ -7,6 +7,14 @@ export const {stopAfterMs,inactiveAfterMs,wheelGapMs,doubleClickMs,longPressMs,d
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const types=new Set(['motion','leftDown','leftUp','rightDown','rightUp','middleDown','middleUp','wheel','cancel']);
 
+// The authored distance is always a floor. Moving the pointer inside it
+// must never push the actor away from a click.
+export function followDistance(position,size){
+  const {distance,clearance}=position;
+  if(!clearance||!(size>0))return distance;
+  return Math.max(distance,Math.ceil(size*clearance.ratio+clearance.margin));
+}
+
 export function createPlayer(source,durations,startMs=0) {
   const work=source.events?source:{events:source};
   const settings={...recognitionDefaults,...work.recognition};
@@ -25,6 +33,7 @@ export function createPlayer(source,durations,startMs=0) {
   let freeMotion=false,following=false,moving=false,sleeping=false,active=null,base=null,baseId=null;
   let state=work.initialState??defaults.initialState,stateSince=startMs;
   let moveSince=startMs,followSince=null,lastTravel=-Infinity,lastPoint,dx=0,dy=0,speed=0,acceleration=0,vx=0,vy=0,direction;
+  let actorSpeed=0,smoothedSpeed=0,chaseTravel=0,phaseAt=startMs;
   let nextRuleDue=Infinity,lastRule=null,metrics={};
   const log=[];
   function updateSpatial(at,sample){
@@ -37,12 +46,13 @@ export function createPlayer(source,durations,startMs=0) {
     // A slow pointer can move less than one frame's travel budget. Its last
     // step still counts as running even if we have already caught up.
     const canFollow=work.position?.mode==='follow'&&target?.center&&!active?.playback.holdPosition;
-    following=canFollow&&(lastTravel===at||distance(point,target.center)>work.position.distance+1e-6);
+    following=canFollow&&(lastTravel===at||distance(point,target.center)>followDistance(work.position,target.size)+1e-6);
     // Integer mouse positions often repeat for several frames. Bridge only
     // *actual* steps while the pointer is moving. A stationary frame cannot
     // start a stride, extend the deadline or count towards a freeChase hold.
     const stride=canFollow&&followSince!==null&&moving&&at-lastTravel<chaseGapMs;
     followSince=following||stride?(followSince??at):null;
+    if(followSince===null)chaseTravel=0;
   }
   function resetMotion(){
     moving=false;
@@ -84,8 +94,12 @@ export function createPlayer(source,durations,startMs=0) {
       if(following&&freeMotion)events.add('freeChase');
     }
     const d=hasPoint&&target?.center?distance(point,target.center):undefined;
+    const tracking=d!==undefined&&work.position?.mode==='follow';
+    const lag=tracking?d-followDistance(work.position,target.size):undefined;
     metrics={x:hasPoint?point.x:undefined,y:hasPoint?point.y:undefined,dx,dy,speed,acceleration,velocityX:vx,velocityY:vy,direction,
       distance:d,radiusRatio:d!==undefined&&target.radius>0?d/target.radius:undefined,
+      chaseLag:tracking?(lag>1e-6?lag:0):undefined,
+      chaseTravel:tracking?chaseTravel:undefined,actorSpeed:tracking?actorSpeed:undefined,
       offsetX:d!==undefined?point.x-target.center.x:undefined,
       offsetY:d!==undefined?point.y-target.center.y:undefined,
       idleMs:at-lastInput,stillMs:moving?0:at-(Number.isFinite(lastMove)?lastMove:moveSince),
@@ -196,6 +210,7 @@ export function createPlayer(source,durations,startMs=0) {
     sleeping=right=middle=false;
     press=pending=base=baseId=target=followSince=null;
     lastTravel=-Infinity;following=freeMotion=false;
+    actorSpeed=smoothedSpeed=chaseTravel=0;
     lastInput=moveSince=now;
     lastMove=lastWheel=-Infinity;
     nextRuleDue=Infinity;
@@ -267,13 +282,25 @@ export function createPlayer(source,durations,startMs=0) {
       }
       evaluate(now,pulses,type==='wheel'?sample.wheelY??0:0);
     },
-    travel(now,center,pointer,viewport,dtMs){
+    travel(now,center,pointer,viewport,dtMs,size=target?.size){
       // Evaluate timers against the last visible pose before integrating.
       // Advancing the clock on held frames prevents catch-up teleports.
       advance(now);
-      if(active?.playback.holdPosition&&work.position.mode==='follow')return {...center};
-      const next=step(work.position,center,pointer,viewport,dtMs);
-      if(work.position.mode==='follow'&&distance(center,next)>1e-6)lastTravel=now;
+      if(work.position.mode!=='follow')return step(work.position,center,pointer,viewport,dtMs);
+      if(active?.playback.holdPosition){
+        actorSpeed=smoothedSpeed=chaseTravel=0;
+        return {...center};
+      }
+      const next=step(work.position,center,pointer,viewport,dtMs,size);
+      const moved=distance(center,next);
+      if(moved>1e-6){
+        lastTravel=now;
+        chaseTravel+=moved;
+      }
+      // Integrate only real, local steps. A single repeated integer mouse
+      // position shouldn't change cadence abruptly, even on fast displays.
+      actorSpeed=dtMs>0?1000*moved/dtMs:0;
+      smoothedSpeed+=(actorSpeed-smoothedSpeed)*-Math.expm1(-Math.max(0,dtMs)/80);
       return next;
     },
     tick(now,sample){
@@ -282,11 +309,23 @@ export function createPlayer(source,durations,startMs=0) {
       evaluate(now);
       if(active){base=null;return active.playback;}
       const rule=baseId??{id:'idle',clip:work.events.idle};
+      const previous=base;
       if(base?.event!==rule.id){
         // Two rules can name the same looping clip. Keep its phase when
         // only the winning event (or its facing policy) has changed.
         base=playbackFor(rule,true,base?.clip===rule.clip?base.startedMs:now);
       }
+      const stride=work.position?.mode==='follow'&&target?.size>0&&rule.stride;
+      const continuing=previous?.clip===base.clip;
+      if(stride||(continuing&&previous.elapsedMs!==undefined)){
+        // Changing speed never restarts a clip. Keep an integrated offset
+        // for renderers reappearing after their window has been hidden.
+        const elapsedMs=continuing?(previous.elapsedMs??phaseAt-previous.startedMs)+(now-phaseAt)*(previous.rate??1):0;
+        const raw=stride?smoothedSpeed*durations.get(rule.clip)/(1000*target.size*stride.length):1;
+        const rate=stride?Math.max(stride.minRate,Math.min(stride.maxRate,Math.round(raw*100)/100)):1;
+        base={...base,rate,elapsedMs};
+      }
+      phaseAt=now;
       return base;
     }
   };
@@ -306,13 +345,13 @@ export function nextYaw(previous,playing,center,pointer,dtMs){
 }
 
 // Coordinates are display-local DIP. Each adapter supplies its own display and clock.
-export function step(position,previous,pointer,viewport,dtMs) {
+export function step(position,previous,pointer,viewport,dtMs,size) {
   switch(position.mode) {
     case 'attach': return {...pointer};
     case 'fixed': return {x:position.x*viewport.width,y:position.y*viewport.height};
     case 'follow': {
       const dx=pointer.x-previous.x,dy=pointer.y-previous.y,d=Math.hypot(dx,dy);
-      const travel=Math.min(Math.max(0,d-position.distance),
+      const travel=Math.min(Math.max(0,d-followDistance(position,size)),
         position.speed*Math.min(50,Math.max(0,dtMs))/1000);
       const ratio=d>0?travel/d:0;
       return {x:previous.x+dx*ratio,y:previous.y+dy*ratio};

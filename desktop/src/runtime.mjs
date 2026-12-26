@@ -1,37 +1,29 @@
-import {createSession} from '../../review/sdk.mjs';
+import {createSession,initialPoint} from '../../review/sdk.mjs';
+export {initialPoint};
 
 const clamp=(v,min,max)=>Math.min(Math.max(v,min),max);
 const display=d=>({id:String(d.id),width:d.bounds.width,height:d.bounds.height});
-function locate(screen,point){
-  const pos={x:Math.round(point.x),y:Math.round(point.y)};
-  const d=screen.getDisplayNearestPoint(pos);
-  return {display:display(d),point:{x:point.x-d.bounds.x,y:point.y-d.bounds.y}};
-}
-export function initialPoint(position,home,pointer,radius){
-  if(position.mode!=='follow')return pointer;
-  const dir=pointer.x>home.width/2?-1:1;
-  return {x:clamp(pointer.x+position.distance*dir,radius,home.width-radius),
-    y:clamp(pointer.y,radius,home.height-radius)};
-}
-
 export function overlayBox(frame,screens,size){
   const d=screens.find(s=>String(s.id)===frame.display.id);
   if(!d)return null;
   const {x,y,width,height}=d.bounds;
   const side=Math.min(Math.ceil(size*1.64/2)*2,width,height);
-  const cx=Math.round(frame.center.x),cy=Math.round(frame.center.y);
-  const left=clamp(Math.round(cx-side/2),0,width-side);
-  const top=clamp(Math.round(cy-side/2),0,height-side);
+  // Snap once to the monitor's physical pixels. Rounding to whole DIPs
+  // first would skip every second pixel at 200% display scaling.
+  const pixel=v=>Math.round(v*d.scale)/d.scale;
+  const cx=pixel(frame.center.x),cy=pixel(frame.center.y);
+  const left=clamp(pixel(cx-side/2),0,width-side);
+  const top=clamp(pixel(cy-side/2),0,height-side);
   return {x:x+left,y:y+top,width:side,height:side,dx:cx-left-side/2,dy:cy-top-side/2};
 }
 
 // Compare native timestamps only within a single drained batch. They use a
 // different epoch on each OS. Never rewind past the last submitted frame.
-export function createRuntime(screen,asset,prefs,start,physical=process.platform==='win32'){
+export function createRuntime(screen,asset,prefs,start){
   const duration=new Map(asset.durations);
   const {position}=asset.work;
   const cursor=screen.getCursorScreenPoint();
-  const at=locate(screen,cursor);
+  const at=screen.locate(cursor);
   const pinned=position.mode==='fixed'&&screen.getAllDisplays().find(d=>String(d.id)===prefs.screen);
   const home=pinned?display(pinned):at.display;
   const radius=prefs.size/2;
@@ -41,7 +33,7 @@ export function createRuntime(screen,asset,prefs,start,physical=process.platform
   let lastPosition=cursor;
   const queue=[];
   const accept=(type,t,raw,bits,dy)=>{
-    const pos=locate(screen,raw);
+    const pos=screen.locate(raw);
     session.accept({...pos,type,seq:++seq,atMs:t,buttons:bits,wheelY:dy});
     lastPosition=raw;
     buttons=bits;
@@ -57,14 +49,14 @@ export function createRuntime(screen,asset,prefs,start,physical=process.platform
       const tail=queue.at(-1);
       // A mouse sample arriving just before a frame can already be several
       // pixels old by the time the native queue is drained. Coalesce only
-      // its trailing motion with the current DIP position. Never retarget
+      // its trailing motion with the current pointer position. Never retarget
       // a click or replay a button edge as free movement.
       if(tail?.type==='motion'&&position.mode==='follow'&&Number.isInteger(tail.x)&&Number.isInteger(tail.y)){
-        queue[queue.length-1]={...tail,...screen.getCursorScreenPoint(),dip:true};
+        queue[queue.length-1]={...tail,...screen.getCursorScreenPoint()};
       }else if(!tail&&fallback){
         const point=screen.getCursorScreenPoint();
-        if(point.x!==Math.round(lastPosition.x)||point.y!==Math.round(lastPosition.y))
-          queue.push({type:'motion',...point,buttons,stamp:now,dip:true});
+        if(point.x!==lastPosition.x||point.y!==lastPosition.y)
+          queue.push({type:'motion',...point,buttons,stamp:now});
       }
     },
     frame(now){
@@ -76,8 +68,7 @@ export function createRuntime(screen,asset,prefs,start,physical=process.platform
         t=clamp(now+e.stamp-end,t,now);
         if(e.type==='motion'&&t-lastMotion<2&&queue[i+1]?.type==='motion')continue;
         if(e.type==='motion')lastMotion=t;
-        const point=physical&&!e.dip?screen.screenToDipPoint({x:e.x,y:e.y}):{x:e.x,y:e.y};
-        accept(e.type,t,point,e.buttons,e.wheelY);
+        accept(e.type,t,{x:e.x,y:e.y},e.buttons,e.wheelY);
       }
       queue.length=0;
       last=now;
