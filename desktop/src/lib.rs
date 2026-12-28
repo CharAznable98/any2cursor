@@ -6,8 +6,6 @@ pub mod archive;
 pub mod audio;
 #[cfg(all(feature = "native", any(windows, target_os = "macos")))]
 mod bridge;
-pub mod conditions;
-pub mod editor;
 mod expression;
 #[cfg(all(feature = "native", any(windows, target_os = "macos")))]
 pub mod gpu;
@@ -18,7 +16,7 @@ pub mod model;
 pub mod motion;
 pub mod panel;
 pub mod player;
-mod preview;
+pub mod preview;
 pub mod render;
 mod rig;
 pub mod rules;

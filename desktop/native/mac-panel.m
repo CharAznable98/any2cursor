@@ -135,10 +135,9 @@ static Board *board;
     else if(c==NSDownArrowFunctionKey||c==NSPageDownFunctionKey)code=6;
     else if(c==NSLeftArrowFunctionKey||c==NSRightArrowFunctionKey)code=c==NSLeftArrowFunctionKey?10:11;
     else if(c==NSHomeFunctionKey)code=12;
-    else if([e modifierFlags]&NSEventModifierFlagCommand)code=c=='o'?7:c=='s'?8:c=='z'?9:0;
+    else if([e modifierFlags]&NSEventModifierFlagCommand)code=c=='o'?7:c=='s'?8:0;
     if(code){a2c_event(9,0,0,code,panel_time());dispatch();poll_panel();}
 }
-- (void)undo:(id)sender{(void)sender;a2c_event(9,0,0,9,panel_time());poll_panel();}
 - (void)selected:(NSMenuItem *)item{choice=[item tag];}
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender{
     (void)sender;return NSDragOperationCopy;
@@ -188,21 +187,13 @@ static NSString *ask(NSString *title,NSString *initial,BOOL multi){
     if([alert runModal]!=NSAlertFirstButtonReturn)return nil;
     return multi?[text string]:[field stringValue];
 }
-static NSString *select_file(const struct Request *r){
-    BOOL folder=!strcmp(r->text,"folder");
-    BOOL json=!strcmp(r->text,"json"),zip=!strcmp(r->text,"zip");
-    if(r->op==PICK||folder){
-        NSOpenPanel *picker=[NSOpenPanel openPanel];
-        [picker setCanChooseFiles:!folder];[picker setCanChooseDirectories:folder];
-        [picker setAllowsMultipleSelection:!json&&!folder];
-        if(!folder)[picker setAllowedFileTypes:json?@[@"json"]:@[@"zip",@"glb",@"json"]];
-        if([picker runModal]!=NSModalResponseOK)return nil;
-        return paths([picker URLs]);
-    }
-    NSSavePanel *picker=[NSSavePanel savePanel];
-    [picker setNameFieldStringValue:json?@"manifest.json":zip?@"Any2Cursor.zip":@"model.glb"];
-    [picker setAllowedFileTypes:@[json?@"json":zip?@"zip":@"glb"]];
-    return [picker runModal]==NSModalResponseOK?[[picker URL] path]:nil;
+static NSString *select_file(void){
+    NSOpenPanel *picker=[NSOpenPanel openPanel];
+    [picker setCanChooseFiles:YES];[picker setCanChooseDirectories:NO];
+    [picker setAllowsMultipleSelection:YES];
+    [picker setAllowedFileTypes:@[@"zip",@"glb",@"json"]];
+    if([picker runModal]!=NSModalResponseOK)return nil;
+    return paths([picker URLs]);
 }
 void dialog_request(const struct Request *r){
     if(dialog)return;
@@ -224,7 +215,7 @@ void dialog_request(const struct Request *r){
         [alert addButtonWithTitle:@"确定"];
         if([alert runModal]==NSAlertSecondButtonReturn)result=@"1";
         [alert release];
-    }else if(r->op==PICK||r->op==SAVE)result=select_file(r);
+    }else if(r->op==PICK)result=select_file();
     else result=ask(title,text,r->op==TEXT_BLOCK);
     if(r->op!=ALERT)a2c_reply([result UTF8String]);
     set_dialog(NO);reset_ticks();[panel makeFirstResponder:board];

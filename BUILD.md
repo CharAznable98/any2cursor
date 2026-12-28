@@ -2,7 +2,7 @@
 
 ## 构建桌面应用
 
-桌面程序在 Windows 和 macOS 上使用系统窗口、菜单、对话框、输入与图形 API。Rust 实现作品库、编辑器、事件与动画、GLB 解析和渲染。Node.js 只在开发时生成图标、调用编译器、打包和复核。构建主程序无需下载样例或安装 `review/` 的依赖。
+桌面程序在 Windows 和 macOS 上使用系统窗口、菜单、对话框、输入与图形 API。Rust 实现作品库、预览、事件与动画、GLB 解析和渲染。Node.js 只在开发时生成图标、调用编译器、打包和复核。构建主程序无需下载样例或安装 `review/` 的依赖。
 
 工具准备
 
@@ -45,29 +45,26 @@ Windows EXE、Mac DMG 和镜像内的 `.app`各自限 **5,000,000 字节**。Win
 
 ## 独立发布作品
 
-控制面板「导出作品」生成的 ZIP 可直接分发。作者也可以从源码打包，无需启动桌面应用。请先按上文安装两份依赖，单独打包作品时均可用 `npm ci --ignore-scripts`。在 `desktop` 下运行以下两条命令，按实际情况替换目录和文件名。
+在播放器外准备 `model.glb` 和 `manifest.json`，在 `desktop/` 中运行下列命令，按实际情况替换目录和文件名。作品工具和播放器共用 Rust 校验逻辑。
 
 ```sh
+npm run work -- check ../my-work
 npm run work -- pack ../my-work ./release/MyWork.zip
 npm run work -- check ./release/MyWork.zip
 ```
 
 目录应含 `model.glb` 和 `manifest.json`，打包命令只取这两个文件。校验会检查模型结构、贴图预算、动画片段、规则和脚本。输出 ZIP 使用固定的时间戳，不写入本地路径。已有同名目标 ZIP 会被替换。
 
-## 编辑器与示例作品
+## 事件引擎与示例作品
 
-完整仓库包含网页编辑器、模型与制作工具。单独导出的主工程只构建通用桌面组件和引擎，搭配外部作品 ZIP 使用。
-
-在完整仓库的 `review/` 目录执行以下命令，生成两个可离线使用的 HTML 文件及可嵌入的事件引擎。
+完整仓库的 `review/` 包含独立事件引擎和校验工具。在该目录执行以下命令。
 
 ```sh
 npm ci --ignore-scripts
 npm run build
-node build.mjs --nunu
 node dist/engine/example.mjs
 ```
 
-- 两个页面都包含琴音努努和黑猫。`dist/Any2Cursor.html` 默认打开 Midnight，`dist/Any2Cursor-Kotone-Nunu.html` 默认打开琴音努努。网页中的手势只作用于预览区。
 - `dist/engine/` 包含独立运行时、类型声明、示例程序和许可文件。
 - `npm run fixtures` 按 `examples/works.json` 打包两份示例，写入 `dist/samples/`。重建琴音努努请看 `art/nunu/BUILD.md`。
 - `npm run schema` 会更新 `spec/manifest.schema.json`。两份示例清单都可以作为自定义规则的参考。
@@ -93,7 +90,7 @@ gh workflow run release.yml
 - 发布前在 Mac 上挂载两个 DMG，检查 UDRO 格式、架构、签名及「应用程序」链接。复制本机架构的应用，推出镜像后启动。在 Mac 和 Windows x64 上检查首次打开、载入琴音努努和切换到 Midnight 后的文字对齐、按钮位置、预览和 Windows 鼠标进程。截图仅保存在运行记录中。
 - 四个应用包和两个作品包通过校验后，发布任务才会为本次提交创建缺失的 Git 标签。已有标签不会移动。
 - 仓库需允许 GitHub Actions 和 GitHub 官方动作。工作流使用本次运行的 `GITHUB_TOKEN`，无需配置个人令牌或签名密钥。
-- 只读构建任务在 Ubuntu 上交叉编译 Windows 和 macOS 的 x64、ARM64 应用，打包琴音努努、Midnight和 `SHA256SUMS.txt`。只有发布任务申请 `contents: write`。Windows 包没有发布者签名，macOS 包使用临时签名，未经 Apple 公证。
+- 只读构建任务在 Ubuntu 上交叉编译 Windows 和 macOS 的 x64、ARM64 应用，打包琴音努努、Midnight 和 `SHA256SUMS.txt`。只有发布任务申请 `contents: write`。Windows 包没有发布者签名，macOS 包使用临时签名，未经 Apple 公证。
 - 同名草稿会沿用已有标题和说明。新版本使用 `scripts/release/notes.md` 生成下载链接和签名提示。上传后再次核对标签指向和七个附件的大小、SHA-256，全部符合才公开。
 - 中途失败时，在 Actions 的原运行记录中选择 **Re-run failed jobs**。若构建产物已过期，选择 **Re-run all jobs**。重跑会复用草稿中校验相符的附件，替换同名的损坏或未完成附件。遇到额外附件、多个同名草稿或标签移动时会停止。已公开的版本会跳过，修订时请用新标签。
 
@@ -112,7 +109,7 @@ node scripts/release/build.mjs 1.0.0
 ## 验证
 
 - 在 `desktop/` 执行 `npm test`。这会运行 Rust 测试、C 平台接口模拟和打包检查。也可以执行 `cargo fmt --all --check` 和 `cargo clippy --all-targets --locked -- -D warnings`。对含平台桥接的构建，在 `cargo clippy` 上指定 `--lib --features native --target` 及表中的完整目标名。
-- 完整仓库的 `review/` 提供独立作者工具。安装该目录的 npm 依赖后，执行 `npm test --prefix review` 和 `npm run integration --prefix desktop`。后者以相同的作品和鼠标样本驱动两套实现，逐帧核对事件、位移、转向、步态和动作时间。
+- 完整仓库的 `review/` 提供事件引擎的参考实现。安装该目录的 npm 依赖后，执行 `npm test --prefix review` 和 `npm run integration --prefix desktop`。后者以相同的作品和鼠标样本驱动两套实现，逐帧核对事件、位移、转向、步态和动作时间。
 - Windows 可在 `desktop/` 运行 `zig cc -O2 tests/windows-cursor.c -luser32 -lgdi32 -o out/cursor-test.exe`，再运行 `.\out\cursor-test.exe`。它仅创建私有光标，不改系统方案。
 - 在完整仓库中，可在 GitHub Actions 的 Release Any2Cursor 工作流选中验证选项，或执行 `gh workflow run release.yml --ref <分支> -f verify_only=true`。验证模式只构建和检查，不创建标签或 Release。任务使用 GitHub 托管的 macOS 和 Windows 环境启动本次构建，窗口截图保存到 `Panel-*` 产物，保留 7 天。
 - 在目标系统上核对透明窗口、跨屏、光标恢复和暂停行为。

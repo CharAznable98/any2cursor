@@ -36,7 +36,7 @@ def sources():
         tracked = set(subprocess.check_output(['git','ls-files','-z'],cwd=repo).decode().split('\0'))
     for directory, suffixes in {
         'art/nunu': ('.cpp','.py','.html','.css','.mjs','.sh','.md'),
-        'review': ('.py','.mjs','.mts','.html','.css','.json'),
+        'review': ('.py','.mjs','.mts','.json'),
         'spec': ('.json','.ts')
     }.items():
         for p in sorted((repo/directory).iterdir()):
@@ -78,7 +78,7 @@ if '--cursor' in sys.argv:sys.exit(0)
 
 entries={cursor_name:cursor_zip,'LICENSE':repo/'LICENSE',
          'Kotone-Nunu.html':build/'Kotone-Nunu.html','Kotone-Nunu.blend':build/'Kotone-Nunu.blend',
-         'Kotone-Nunu.mp4':build/'Kotone-Nunu.mp4','Any2Cursor-Kotone-Nunu.html':repo/'review/dist/Any2Cursor-Kotone-Nunu.html',
+         'Kotone-Nunu.mp4':build/'Kotone-Nunu.mp4',
          '使用说明.md':here/'使用说明.md'}
 for p in ['Kotone-Nunu.png','Kotone-Nunu-views.png','Kotone-Nunu-hug.png']:entries['renders/'+p]=build/p
 for folder,content in [('cursor',cursor),('detail',detail)]:

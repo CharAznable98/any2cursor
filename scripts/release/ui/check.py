@@ -50,11 +50,19 @@ assert welcome.crop((8 * scale, welcome.height - 56 * scale, welcome.width - 8 *
     (250, 250), (250, 250), (255, 255)), "unexpected footer"
 centered("work", settings, (38, 92, 354, 128), 196, 111, 75)
 centered("pause", settings, (835, 17, 936, 50), 886, 34, 48, lambda v: v > 200)
-right = bounds(settings, (841, 226, 937, 250), lambda v: v < 164)[2]
+right = bounds(settings, (841, 216, 937, 245), lambda v: v < 164)[2]
 assert abs(right - 926) <= 3, ("right alignment", right)
 # Both previews must show the intended character. Detect hair and fur
 # independently of native fonts, pose, scale, and panel height.
 for name, image in [("Kotone Nunu", settings), ("Midnight", midnight)]:
+    # A single full-width preview action replaces the old split edit row.
+    bottom = round((image.height - y0) / scale)
+    centered(name + " preview", image, (32, bottom - 151, 360, bottom - 98),
+             196, bottom - 124, 305, lambda v: v < 150)
+    # Check the three playback sliders at their default values. A movement
+    # selector or a model editor in the same area must fail this smoke test.
+    for x, y in [(553, 174), (830, 230), (513, 286)]:
+        bounds(image, (x - 9, y - 9, x + 9, y + 9), lambda v: v < 155)
     preview = image.crop((85 * scale, y0 + 180 * scale, 297 * scale, y0 + 329 * scale))
     colors = preview.getcolors(preview.width * preview.height)
     gold = sum(n for n, (r, g, b) in colors if r > 200 and g > 150 and r > b + 35 and g > b + 12)

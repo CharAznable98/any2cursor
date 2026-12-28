@@ -254,7 +254,7 @@ bool panel_message(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             else if(wp==VK_NEXT||wp==VK_DOWN)arg=6;
             else if(wp==VK_LEFT||wp==VK_RIGHT)arg=wp==VK_LEFT?10:11;
             else if(wp==VK_HOME)arg=12;
-            else if(GetKeyState(VK_CONTROL)&0x8000)arg=wp=='O'?7:wp=='S'?8:wp=='Z'?9:0;
+            else if(GetKeyState(VK_CONTROL)&0x8000)arg=wp=='O'?7:wp=='S'?8:0;
             if(!arg)return false;
             break;
         default:return false;

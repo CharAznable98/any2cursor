@@ -1,4 +1,4 @@
-// Generate the portable JSON Schema from the same event and parameter catalog as the editor.
+// Generate the portable JSON Schema from the same event and parameter catalog as the runtime.
 import {events,signals,buttons,metrics,settings,ops} from './events.mjs';
 import {orbitFields} from './orbit.mjs';
 const object=(properties,required=[])=>({type:'object',additionalProperties:false,properties,...(required.length?{required}:{})});

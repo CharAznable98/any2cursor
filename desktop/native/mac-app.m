@@ -31,7 +31,7 @@ NSView *actorView;
 static NSString *resources;
 static NSTimer *timer,*watch;
 static NSStatusItem *tray;
-static NSMenuItem *editItem,*pauseItem,*restoreItem;
+static NSMenuItem *guideItem,*pauseItem,*restoreItem;
 static NSRect box;
 static double top;
 BOOL dialog;
@@ -230,7 +230,7 @@ static void place_panel(double width,double height){
 }
 void quit_app(void){[app terminate:nil];}
 void menu_state(bool loaded,bool paused,bool styled){
-    [editItem setEnabled:loaded];[pauseItem setEnabled:loaded];
+    [guideItem setEnabled:loaded];[pauseItem setEnabled:loaded];
     [pauseItem setTitle:paused?@"继续显示角色":@"暂停桌面角色"];
     [restoreItem setEnabled:loaded&&styled];
 }
@@ -260,7 +260,7 @@ static void menus(void){
     NSMenu *menu=[[NSMenu alloc] initWithTitle:@"Any2Cursor"];
     [menu setAutoenablesItems:NO];
     item(menu,@"打开控制面板",@selector(open:));
-    editItem=item(menu,@"编辑互动…",@selector(edit:));
+    guideItem=item(menu,@"互动预览…",@selector(guide:));
     [menu addItem:[NSMenuItem separatorItem]];
     pauseItem=item(menu,@"暂停桌面角色",@selector(pause:));
     restoreItem=item(menu,@"恢复系统光标",@selector(restore:));
@@ -334,7 +334,7 @@ static void fatal(void){
 }
 - (void)watch:(id)sender {(void)sender;refresh_context();}
 - (void)open:(id)sender {(void)sender;show();}
-- (void)edit:(id)sender {(void)sender;show();send_text(PANEL,"tray editor");dispatch();}
+- (void)guide:(id)sender {(void)sender;show();send_text(PANEL,"tray guide");dispatch();}
 - (void)pause:(id)sender {(void)sender;send_text(PANEL,"tray pause");dispatch();}
 - (void)restore:(id)sender {(void)sender;send_text(PANEL,"tray restore");dispatch();}
 - (void)sleep:(id)notice {(void)notice;sleep_flag(1,YES);}

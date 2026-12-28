@@ -1,4 +1,4 @@
-// Distribution entry for a native host or another editor. No GL renderer or decoder required.
+// Distribution entry for an external host. No GL renderer or decoder required.
 import validate from './dist/validate.cjs';
 import {events,signals,metrics} from './events.mjs';
 import {checkWork,requireRule} from './work.mjs';

@@ -67,9 +67,11 @@ fn input_batch_does_not_move_clicks() {
 #[test]
 fn pinned_screen_and_silent_panel() {
     let a = asset();
-    let mut w = a.work.clone();
+    let mut w = a.work().clone();
     w["position"] = json!({"mode":"fixed","x":0.5,"y":0.5});
-    let mut s = Stage::new(a.edited(w).unwrap());
+    let mut s = Stage::new(
+        Asset::load(a.bytes.as_ref().clone(), &serde_json::to_vec(&w).unwrap()).unwrap(),
+    );
     let p = Prefs {
         screen: "-1".into(),
         volume: 50,
@@ -95,9 +97,9 @@ fn pinned_screen_and_silent_panel() {
 #[test]
 fn orbit_and_rearm() {
     let a = asset();
-    let mut w = a.work.clone();
+    let mut w = a.work().clone();
     w["position"] = json!({"mode":"fixed","x":0.5,"y":0.5});
-    let a = a.edited(w).unwrap();
+    let a = Asset::load(a.bytes.as_ref().clone(), &serde_json::to_vec(&w).unwrap()).unwrap();
     let d = displays();
     let center = Pt::new(960., 540.);
     let p = center + Pt::new(72., 0.);
@@ -262,7 +264,7 @@ fn burst_motion_preserves_button_order_and_precision() {
 /// step also catches aliasing when the panel is playing its idle preview.
 #[test]
 fn kotone_fabric_is_stable_during_slow_motion() {
-    use any2cursor::{animation::Animator, editor::Preview, render::Raster};
+    use any2cursor::{animation::Animator, preview::Preview, render::Raster};
     let a = asset();
     let mut raster = Raster::default();
     for name in ["doze", "idle"] {

@@ -84,55 +84,32 @@ void drop_files(HDROP drop){
     }
     DragFinish(drop);
     if(ok){char *data=utf8(files);a2c_drop(data);free(data);}
-    else MessageBoxW(panel,L"请选择一个作品 ZIP，或一个 GLB 和可选的 JSON。",L"Any2Cursor",MB_OK);
+    else MessageBoxW(panel,L"请导入作品 ZIP，或同时选择 GLB 模型和 manifest.json。",L"Any2Cursor",MB_OK);
 }
-static wchar_t *pick(const Request *r){
-    const bool save=r->op==SAVE,folderMode=!strcmp(r->text,"folder"),json=!strcmp(r->text,"json"),zip=!strcmp(r->text,"zip");
-    if(folderMode){
-        IFileOpenDialog *picker=nullptr;
-        if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_IFileOpenDialog,(void**)&picker)))return nullptr;
-        IShellItem *result=nullptr;
-        wchar_t *path=nullptr;
-        if(SUCCEEDED(picker->SetOptions(FOS_PICKFOLDERS|FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST))&&
-           SUCCEEDED(picker->Show(panel))&&SUCCEEDED(picker->GetResult(&result))){
-            PWSTR text=nullptr;
-            if(SUCCEEDED(result->GetDisplayName(SIGDN_FILESYSPATH,&text))){path=_wcsdup(text);CoTaskMemFree(text);}
-            result->Release();
-        }
-        picker->Release();return path;
-    }
+static wchar_t *pick(){
     const DWORD capacity=65536;
     wchar_t *paths=(wchar_t*)calloc(capacity,sizeof(wchar_t));
     if(!paths)return nullptr;
     OPENFILENAMEW ofn={};ofn.lStructSize=sizeof ofn;ofn.hwndOwner=panel;
     ofn.lpstrFile=paths;ofn.nMaxFile=capacity;
     ofn.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_HIDEREADONLY|OFN_DONTADDTORECENT;
-    if(!save&&!json)ofn.Flags|=OFN_ALLOWMULTISELECT;
-    ofn.lpstrFilter=json?L"互动清单 (*.json)\0*.json\0":!save?L"作品 (*.zip, *.glb, *.json)\0*.zip;*.glb;*.json\0":
-        zip?L"作品 ZIP\0*.zip\0":L"模型 GLB\0*.glb\0";
-    if(save){
-        ofn.Flags|=OFN_OVERWRITEPROMPT;
-        ofn.lpstrDefExt=json?L"json":zip?L"zip":L"glb";
-        wcscpy(paths,json?L"manifest.json":zip?L"Any2Cursor.zip":L"model.glb");
-        if(GetSaveFileNameW(&ofn))return paths;
-    }else{
-        ofn.Flags|=OFN_FILEMUSTEXIST;
-        if(GetOpenFileNameW(&ofn)){
-            const wchar_t *name=paths+wcslen(paths)+1;
-            if(!*name)return paths;
-            wchar_t *files=(wchar_t*)calloc(2*PATH_CAPACITY+2,sizeof(wchar_t));
-            if(!files){free(paths);return nullptr;}
-            unsigned count=0;
-            while(*name){
-                if(count)wcscat(files,L"\n");
-                if(++count>2||!join_path(files+wcslen(files),paths,name)){
-                    free(files);files=nullptr;
-                    MessageBoxW(panel,L"请选择一个作品 ZIP，或一个 GLB 和可选的 JSON。",L"Any2Cursor",MB_OK);break;
-                }
-                name+=wcslen(name)+1;
+    ofn.Flags|=OFN_ALLOWMULTISELECT|OFN_FILEMUSTEXIST;
+    ofn.lpstrFilter=L"作品 (*.zip, *.glb, *.json)\0*.zip;*.glb;*.json\0";
+    if(GetOpenFileNameW(&ofn)){
+        const wchar_t *name=paths+wcslen(paths)+1;
+        if(!*name)return paths;
+        wchar_t *files=(wchar_t*)calloc(2*PATH_CAPACITY+2,sizeof(wchar_t));
+        if(!files){free(paths);return nullptr;}
+        unsigned count=0;
+        while(*name){
+            if(count)wcscat(files,L"\n");
+            if(++count>2||!join_path(files+wcslen(files),paths,name)){
+                free(files);files=nullptr;
+                MessageBoxW(panel,L"请导入作品 ZIP，或同时选择 GLB 模型和 manifest.json。",L"Any2Cursor",MB_OK);break;
             }
-            free(paths);return files;
+            name+=wcslen(name)+1;
         }
+        free(paths);return files;
     }
     free(paths);return nullptr;
 }
@@ -225,7 +202,7 @@ void dialog_request(const Request *r){
         int result=MessageBoxW(panel,text,title,r->op==CONFIRM?MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2:MB_OK|MB_ICONWARNING);
         if(r->op==CONFIRM)a2c_reply(result==IDYES?"1":nullptr);
     }else{
-        wchar_t *answer=r->op==PICK||r->op==SAVE?pick(r):prompt(title,text,r->op==TEXT_BLOCK);
+        wchar_t *answer=r->op==PICK?pick():prompt(title,text,r->op==TEXT_BLOCK);
         char *value=utf8(answer);a2c_reply(value);free(value);free(answer);
     }
     free(title);free(text);inDialog=false;reset_ticks();

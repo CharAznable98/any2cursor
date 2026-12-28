@@ -134,7 +134,7 @@ extern "C" fn a2c_message(text: *const c_char) {
         let (kind, data) = line.split_once(' ').unwrap_or((&line, ""));
         match kind {
             "tray" => match data {
-                "editor" if a.draft.is_some() => a.action(Action::Page(Page::Events)),
+                "guide" if a.stage.is_some() => a.action(Action::Page(Page::Guide)),
                 "pause" => a.action(Action::Pause),
                 "restore" => a.action(Action::Restore),
                 "quit" => a.action(Action::Quit),

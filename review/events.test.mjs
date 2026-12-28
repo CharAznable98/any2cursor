@@ -19,7 +19,7 @@ function tap(p,t,x=0,y=0){
   p.input('leftUp',t+10,at(x,y));
 }
 
-test('all event keys in the editor match the strict schema, and only idle is mandatory',()=>{
+test('all event keys in the runtime match the strict schema, and only idle is mandatory',()=>{
   assert.equal(events.length,21);
   assert.deepEqual(events,Object.keys(schema.properties.events.properties));
   assert.deepEqual(events,groups.flatMap(g=>Object.keys(g.items)));

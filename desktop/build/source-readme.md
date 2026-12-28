@@ -1,6 +1,6 @@
 # Any2Cursor 主工程
 
-这个源码包包含桌面应用、互动编辑器和通用事件引擎。模型和动画可以单独更换。
+这个源码包包含桌面播放器、事件引擎和作品校验工具。模型和配置单独加载。
 
 - [下载桌面应用与示例作品](https://github.com/CharAznable98/any2cursor/releases)
 - [安装和使用](desktop/README.md)

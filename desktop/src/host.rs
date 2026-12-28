@@ -169,7 +169,7 @@ impl Runtime {
         }
         let source = Screen::nearest(screens, cursor);
         let point = (cursor - screens[source].origin()) / screens[source].scale;
-        let pos = Position::from_work(&asset.work);
+        let pos = Position::from_work(asset.work());
         let screen = if matches!(pos, Position::Fixed(_)) {
             screens
                 .iter()
@@ -181,7 +181,7 @@ impl Runtime {
         let size = f64::from(prefs.size);
         let origin = pos.initial(screens[screen].size(), point, size);
         let mut player = Player::new(
-            &asset.work,
+            asset.work(),
             &asset.model.names,
             &asset.model.durations,
             size,
@@ -197,7 +197,7 @@ impl Runtime {
             last: now,
             buttons: 0,
             point: cursor,
-            clearance: asset.work["position"].get("clearance").is_some(),
+            clearance: asset.work()["position"].get("clearance").is_some(),
         })
     }
     fn accept(&mut self, screens: &[Screen], sample: Sample, t: f64) {
@@ -426,7 +426,8 @@ impl Stage {
         let mut audio = None;
         if !self.covered && change {
             self.previous = Some((top.clip, top.started));
-            let sound = &self.asset.work["clipOptions"][&self.asset.model.names[top.clip]]["sound"];
+            let sound =
+                &self.asset.work()["clipOptions"][&self.asset.model.names[top.clip]]["sound"];
             audio = Some(audio::chime(
                 sound,
                 if context == 0 { prefs.volume } else { 0 },

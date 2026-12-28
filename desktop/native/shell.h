@@ -13,14 +13,14 @@ enum { MAX_LAYOUT=16384 };
 enum Policy { AVOID_TYPING=1, AVOID_MENU=2, PAUSE_FULLSCREEN=4, SHORTCUT=8 };
 enum Context { CLEAR, TYPING, MENU_BUSY, FULL_SCREEN, EXCLUDED };
 enum LoginState { LOGIN_OFF, LOGIN_ON, LOGIN_APPROVAL, LOGIN_BLOCKED };
-enum EffectKind { CONFIG=1, PICK, SAVE, TEXT_LINE, TEXT_BLOCK, CHOOSE, CONFIRM, QUIT_APP, LOGIN, CHIME, ALERT };
+enum EffectKind { CONFIG=1, PICK, TEXT_LINE=4, TEXT_BLOCK, CHOOSE, CONFIRM, QUIT_APP, LOGIN, CHIME, ALERT };
 struct Request { int op,a,b;const char *title,*text;const uint8_t *data;size_t size; };
 struct Tick { int x,y,side;bool rest,draw;uint8_t hz; };
 unsigned actor_hz(void);
 struct Box {int x,y,w,h;};
 
 // Rust core. Strings are UTF-8. The native adapter owns handles; the core
-// owns all models, editor state, preference files, rules and animation clocks.
+// owns all models, previews, preference files, rules and animation clocks.
 bool a2c_start(const char *dir,const char *screens,int login,double now);
 void a2c_stop(void);
 bool a2c_next(struct Request *out);

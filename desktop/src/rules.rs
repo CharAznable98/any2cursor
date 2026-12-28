@@ -742,7 +742,7 @@ impl Program {
             .rules
             .iter()
             .position(|r| r.id == "idle")
-            .ok_or("请选择待机动画")?;
+            .ok_or("请在 manifest.json 的 /events/idle 中指定待机动画")?;
         if p.needs & ORBIT != 0 {
             p.trackers.push(Orbit::new(orbit, ORBIT));
         }

@@ -1,4 +1,4 @@
-// Labels and defaults shared by the offline editor, runtime and validation tests.
+// Labels and defaults shared by the runtime and validation tests.
 export const groups=[
   {id:'state',title:'状态',hint:'待机是唯一必填项。可在识别设置中调整多久算停止或空闲。',
     items:{idle:'待机',move:'移动',stop:'停止移动',inactive:'长时间静止',wake:'恢复操作'}},

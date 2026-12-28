@@ -3,8 +3,7 @@ import {validateBytes} from 'gltf-validator';
 import {requireRule} from './work.mjs';
 export {checkWork} from './work.mjs';
 
-import {maxBytes} from './files.mjs';
-export {maxBytes};
+export const maxBytes=32*1024*1024;
 // Preserve original glTF joint names (including dots). A subtree can be
 // selected only if the root is unambiguous and the clip moves a joint in it.
 function boneCatalog(g,names){

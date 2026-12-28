@@ -212,7 +212,7 @@ static void menu(){
     HMENU items=CreatePopupMenu();
     UINT enabled=loaded?MF_STRING:MF_STRING|MF_GRAYED;
     AppendMenuW(items,MF_STRING,1,L"打开控制面板");
-    AppendMenuW(items,enabled,2,L"编辑互动…");
+    AppendMenuW(items,enabled,2,L"互动预览…");
     AppendMenuW(items,MF_SEPARATOR,0,nullptr);
     AppendMenuW(items,enabled,3,paused?L"继续显示角色":L"暂停桌面角色");
     AppendMenuW(items,loaded&&styled?MF_STRING:MF_GRAYED,4,L"恢复系统光标");
@@ -224,7 +224,7 @@ static void menu(){
     int choice=TrackPopupMenu(items,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,panel,nullptr);
     DestroyMenu(items);PostMessageW(panel,WM_NULL,0,0);
     if(choice==1||choice==2)show();
-    if(choice==2)send_text(PANEL,"tray editor");
+    if(choice==2)send_text(PANEL,"tray guide");
     if(choice==3)send_text(PANEL,"tray pause");
     if(choice==4)send_text(PANEL,"tray restore");
     if(choice==5)a2c_message("tray quit");

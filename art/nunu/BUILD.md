@@ -1,12 +1,6 @@
 # 琴音努努制作说明
 
-~~~bash
-cd review
-npm ci
-node build.mjs --nunu
-~~~
-
-生成的编辑器位于 `review/dist/Any2Cursor-Kotone-Nunu.html`。此页面打开时显示琴音努努，也可切换到黑猫 Midnight。
+桌面作品由 `examples/nunu-desktop/` 下的模型和配置文件组成。直接播放时，导入作品 ZIP 即可。
 
 ## 模型结构
 
@@ -49,14 +43,14 @@ bash make.sh movie
 
 - **models** 生成织物贴图，烘焙短距离遮挡，生成桌面版和精细版。build/tailor.glb 供 Blender 读取。
 - **blend** 转换坐标、设置动画与摄影棚，保存并重新打开 build/Kotone-Nunu.blend。
-- **preview** 用 Khronos 校验器及项目清单校验器检查两个模型，生成 build/Kotone-Nunu.html 与预装作品的编辑器。
+- **preview** 用 Khronos 校验器及项目清单校验器检查两个模型，生成只读查看页 `build/Kotone-Nunu.html`。
 - **verify** 检查表情交接和动画循环，复查 Blender 贴图与动作，再用 Chromium 测试触发、下载和手机尺寸布局。
 - **pictures** 生成木桌俯拍、三视图与抱币效果图。按需降低 SPP 或分辨率可缩短本地试渲染时间。
 - **movie** 从精细 GLB 逐帧录制约 23 秒的无声转台视频。开头先出左拳和右拳，再播放跑步、摔倒、招手、摸头、抱币与转晕，末尾截取打盹动作后回到待机。
 
 两只拳头各有独立控制骨 `Mitt.L` 和 `Mitt.R`，分别跟随左右袖子。原来的 22 个关节保留原有顺序。每次出拳持续 0.6 秒。在 30 fps 的第 0–18 帧内，先收手下沉，随后迈步、拧肩、伸拳，第 6 帧达到最大距离，另一只手护在胸前。左右动作共用运动曲线，沿局部 +Z 前伸，头、绣字、衣服和辫子保持原始朝向。
 
-作品的预设事件把左键单击、右键按下、中键按下分别映射到 `punchLeft`、`punchRight`、`wave`。左键点到黄衫时优先抱币，点中其余角色区域时摸头。用编辑器里的「自定义规则」调整这两个区域条件。命中时点击仍会传给下方应用。
+作品的预设事件把左键单击、右键按下、中键按下分别映射到 `punchLeft`、`punchRight`、`wave`。左键点到黄衫时优先抱币，点中其余角色区域时摸头。这两个区域由清单 `rules` 中的 `region` 条件定义。命中时点击仍会传给下方应用。
 
 `follow` 使用 30 fps 下的 14 帧步态循环。`fall` 时长 2.2 秒，根骨绕局部 X 轴向前俯，双手在第 13 帧撑地，第 15 帧脸部受压，辫子随后落下。回弹后抬头，双手撑起，再站稳。这里以第 0 帧为起点。生成时按骨骼权重计算发辫和身体的最低点，使接地高度随姿势变化。两种精度共用同一组动作。触发条件写在[作品清单](../../examples/nunu-desktop/manifest.json)中。
 
@@ -68,6 +62,6 @@ bash make.sh movie
 
 从仓库根目录运行 `node art/nunu/verify_idle.mjs` 可检查桌面端 30 秒静止与唤醒序列。该命令调用 Rust 测试，需要 Cargo。
 
-若已用桌面应用或命令行导出作品，可运行 `CURSOR_ZIP=../../desktop/release/works/Kotone-Nunu-Cursor.zip python3 archive.py`。打包前会核对模型字节与清单内容，确保合集内外的作品 ZIP 具有相同的校验和。单独制作美术包无需安装桌面依赖。
+若已用命令行打包作品，可运行 `CURSOR_ZIP=../../desktop/release/works/Kotone-Nunu-Cursor.zip python3 archive.py`。打包前会核对模型字节与清单内容，确保合集内外的作品 ZIP 具有相同的校验和。单独制作美术包无需安装桌面依赖。
 
-完整包里的角色模型与实时动画直接提供给查看页和编辑器。离线页不请求远程资源。若要继续修改，先看 [使用说明](使用说明.md) 中的操作与帧区间。
+完整包里的角色模型与实时动画直接提供给查看页。离线页不请求远程资源。若要继续修改，先看 [使用说明](使用说明.md) 中的操作与帧区间。

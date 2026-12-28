@@ -30,17 +30,6 @@ pub const EVENTS: [(&str, &str); 21] = [
     ("wheelUp", "向上滚动"),
     ("wheelDown", "向下滚动"),
 ];
-pub const SETTINGS: [(&str, &str, f64); 8] = [
-    ("stopAfterMs", "停止移动", 120.),
-    ("inactiveAfterMs", "长时间静止", 6500.),
-    ("doubleClickMs", "双击间隔", 300.),
-    ("longPressMs", "左键长按", 500.),
-    ("dragDistance", "拖动距离", 6.),
-    ("wheelGapMs", "滚轮间隔", 150.),
-    ("chaseGapMs", "追赶步伐衔接", 0.),
-    ("orbitCooldownMs", "环绕冷却", 0.),
-];
-
 /// Run before allocating a recursive deserializer. The string scan both bounds
 /// nesting and catches duplicate keys (including Unicode escape aliases).
 pub fn parse(data: &[u8], limit: usize, depth: usize) -> Result<V> {
@@ -283,15 +272,6 @@ pub fn encode(w: &V) -> Result<Vec<u8>> {
     }
     Ok(body)
 }
-pub fn blank(title: &str, idle: &str) -> V {
-    let name: String = title
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(96)
-        .collect();
-    json!({"title":if name.is_empty(){"新作品"}else{&name},"model":"model.glb","position":{"mode":"follow","speed":480,"distance":80},"events":{"idle":idle}})
-}
 pub fn validate(w: &V, names: &[String]) -> Result<()> {
     let mut n = 0;
     if !w.items("rules").iter().all(|rule| budget(rule, 0, &mut n)) {
@@ -299,13 +279,21 @@ pub fn validate(w: &V, names: &[String]) -> Result<()> {
     }
     if !check(schema(), w) {
         if let Some(fields) = w.as_object() {
+            for key in schema().items("required").iter().filter_map(V::as_str) {
+                if !fields.contains_key(key) {
+                    return Err(format!("manifest.json 缺少 /{key} 字段"));
+                }
+            }
+            if w["events"].is_object() && w["events"].get("idle").is_none() {
+                return Err("请在 manifest.json 的 /events/idle 中指定待机动画".into());
+            }
             for (k, v) in fields {
                 if !schema()["properties"].get(k).is_some_and(|s| check(s, v)) {
-                    return Err(format!("请检查清单字段 /{k}"));
+                    return Err(format!("请检查 manifest.json 中的 /{k} 字段"));
                 }
             }
         }
-        return Err("清单不符合规范，请检查作品名称、位置和待机动作".into());
+        return Err("请检查 manifest.json 的配置格式".into());
     }
     let clip = |name: &str| {
         if names.iter().any(|n| n == name) {
@@ -321,8 +309,8 @@ pub fn validate(w: &V, names: &[String]) -> Result<()> {
             }
         }
     }
-    for name in w["events"].as_object().unwrap().values() {
-        clip(name.as_str().unwrap())?;
+    for (event, name) in w["events"].as_object().unwrap() {
+        clip(name.as_str().unwrap()).map_err(|e| format!("/events/{event} · {e}"))?;
     }
     let motion = &w["motion"];
     if let Some(clips) = motion["clips"].as_object() {

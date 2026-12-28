@@ -223,8 +223,8 @@ export function compileProgram(work,history=new Map()){
   return {needs,orbitSpecs:[...orbitSpecs.values()],orbit,usesRegions,evaluate,status};
 }
 
-// A timer over a momentary button edge would never elapse. Call this from
-// semantic validation as well as the visual editor.
+// A timer over a momentary button edge would never elapse. Check it during
+// semantic validation.
 export function isPulse(c){
   if(c.event)return !continuous.has(c.event);
   if(c.orbit||c.count||c.sequence)return true;

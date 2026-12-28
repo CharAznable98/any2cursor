@@ -50,15 +50,19 @@ fn glb(doc: &Value, body: &[u8]) -> Vec<u8> {
     bytes.extend(body);
     bytes
 }
+const SAMPLE_MANIFEST: &[u8] = br#"{"title":"demo","model":"model.glb","position":{"mode":"follow","speed":480,"distance":80},"events":{"idle":"greet"}}"#;
+fn configured(model: &Asset, config: &Value) -> any2cursor::Result<Asset> {
+    Asset::load(model.bytes.as_ref().clone(), &manifest::encode(config)?)
+}
 fn sample() -> Asset {
     let (g, b) = fixture();
-    Asset::load(glb(&g, &b), None, "伴侣").unwrap()
+    Asset::load(glb(&g, &b), SAMPLE_MANIFEST).unwrap()
 }
 #[test]
-fn from_bare_glb_to_animated_pixels_and_back() {
+fn from_model_and_manifest_to_animated_pixels_and_back() {
     let a = sample();
     let m = &a.model;
-    assert_eq!(a.work["events"]["idle"], "greet");
+    assert_eq!(a.work()["events"]["idle"], "greet");
     assert_eq!(m.durations, [1000.]);
     let mut animator = Animator::new(m);
     let mut raster = Raster::default();
@@ -88,34 +92,34 @@ fn from_bare_glb_to_animated_pixels_and_back() {
     }
     assert!((centers[1] - centers[0] - 12.5).abs() < 0.6);
     assert!((centers[2] - centers[0] - 25.).abs() < 0.6);
-    let zip = archive::pack(&a.bytes, &manifest::encode(&a.work).unwrap()).unwrap();
+    let zip = archive::pack(&a.bytes, &manifest::encode(a.work()).unwrap()).unwrap();
     let copy = Asset::from_zip(&zip).unwrap();
     assert_eq!(a.id, copy.id);
-    assert_eq!(a.work, copy.work);
+    assert_eq!(a.work(), copy.work());
     assert_eq!(
         zip,
-        archive::pack(&copy.bytes, &manifest::encode(&copy.work).unwrap()).unwrap()
+        archive::pack(&copy.bytes, &manifest::encode(copy.work()).unwrap()).unwrap()
     );
 }
 #[test]
 fn legacy_and_unknown_references() {
     let a = sample();
-    let mut w = a.work.clone();
+    let mut w = a.work().clone();
     w["spec"] = json!("a2c/0.4");
     w["events"]["fastOrbit"] = json!("greet");
-    let loaded = Asset::load((*a.bytes).clone(), Some(&manifest::encode(&w).unwrap()), "").unwrap();
-    assert_eq!(loaded.work["recognition"]["orbit"]["degrees"], 360);
+    let loaded = Asset::load((*a.bytes).clone(), &manifest::encode(&w).unwrap()).unwrap();
+    assert_eq!(loaded.work()["recognition"]["orbit"]["degrees"], 360);
     w["spec"] = json!("a2c/0.2");
     assert!(manifest::decode(&manifest::encode(&w).unwrap()).is_err());
     for v in [json!("missing"), Value::Null, json!(false)] {
-        let mut w = a.work.clone();
+        let mut w = a.work().clone();
         w["events"]["leftClick"] = v;
-        assert!(a.edited(w).is_err());
+        assert!(configured(&a, &w).is_err());
     }
     assert!(manifest::decode(br#"{"x":42,"\u0078":0}"#).is_err());
     assert!(manifest::decode(br#"{"obj":{"k":true,"k":false}}"#).is_err());
     assert!(manifest::decode(&vec![b' '; manifest::MAX_MANIFEST + 1]).is_err());
-    let mut w = a.work.clone();
+    let mut w = a.work().clone();
     w["cursor"] = json!("amber");
     assert_eq!(Prefs::default().cursor(&w), "system");
     assert_eq!(
@@ -220,8 +224,7 @@ fn welcome_and_preview_use_only_the_current_work() {
     fs::create_dir_all(&dir).unwrap();
     let asset = sample();
     let file = dir.join("sample.zip");
-    asset.export(&file, "zip").unwrap();
-    let data = fs::read(&file).unwrap();
+    let data = archive::pack(&asset.bytes, asset.manifest_bytes()).unwrap();
     let displays =
         Screen::layout(r#"[{"id":3,"x":0,"y":0,"width":1080,"height":720,"scale":1}]"#).unwrap();
     let mut app = App::new(dir.join("works"), displays, 0.);
@@ -375,7 +378,7 @@ fn opaque_and_masked_solid_surfaces_agree() {
 #[test]
 fn rig_resolves_unique_nodes_and_checks_channels_before_playback() {
     let a = sample();
-    let mut w = a.work.clone();
+    let mut w = a.work().clone();
     for motion in [
         json!({"drivers":[{"nodes":["missing"],"source":"speed","rotate":[0,7,0]}]}),
         json!({"springs":[{"nodes":["item"],"response":21,"damping":0.75},{"nodes":["item"],"response":32,"damping":0.9,"channels":["rotation"]}]}),
@@ -388,27 +391,27 @@ fn rig_resolves_unique_nodes_and_checks_channels_before_playback() {
         json!({"gait":{"rule":"unknown","minHz":1,"maxHz":2,"runMinHz":2,"runMaxHz":3}}),
     ] {
         w["motion"] = motion;
-        assert!(a.edited(w.clone()).is_err(), "{}", w["motion"]);
+        assert!(configured(&a, &w).is_err(), "{}", w["motion"]);
     }
     w["motion"] = json!({"springs":[
         {"nodes":["item"],"response":12,"damping":0.8},
         {"nodes":["item"],"response":22,"damping":0.5,"channels":["translation"]}
     ]});
-    assert!(a.edited(w.clone()).is_ok());
+    assert!(configured(&a, &w).is_ok());
     let (mut doc, body) = fixture();
     doc["nodes"][1]["name"] = json!("item");
-    assert!(Asset::load(glb(&doc, &body), Some(&manifest::encode(&w).unwrap()), "").is_err());
+    assert!(Asset::load(glb(&doc, &body), &manifest::encode(&w).unwrap()).is_err());
 }
 
 #[test]
 fn drivers_use_the_current_goal_and_each_animator_has_independent_history() {
     let a = sample();
-    let mut w = a.work.clone();
+    let mut w = a.work().clone();
     w["motion"] = json!({
         "drivers":[{"nodes":["item"],"source":"turn","translate":[0,1,0],"gain":0.5}],
         "springs":[{"nodes":["item"],"response":20,"damping":0.8,"channels":["translation"]}]
     });
-    let a = a.edited(w).unwrap();
+    let a = configured(&a, &w).unwrap();
     let mut left = a.animator();
     let mut right = a.animator();
     let mut pose = Pose::default();
@@ -445,8 +448,8 @@ fn shared_stride_can_drive_a_subset_until_a_landing() {
     let mut walk = doc["animations"][0].clone();
     walk["name"] = json!("walk");
     doc["animations"].as_array_mut().unwrap().push(walk);
-    let a = Asset::load(glb(&doc, &body), None, "mix").unwrap();
-    let mut w = a.work.clone();
+    let a = Asset::load(glb(&doc, &body), SAMPLE_MANIFEST).unwrap();
+    let mut w = a.work().clone();
     w["position"] = json!({"mode":"follow","distance":20,"speed":400});
     w["rules"] = json!([{"id":"pace","clip":"greet","play":"loop","when":{"event":"chasing"},
         "stride":{"length":1.2,"minRate":0.8,"maxRate":1.3,"walk":{"clip":"walk","length":0.6,"runAt":2,"walkAt":1}}}]);
@@ -454,7 +457,7 @@ fn shared_stride_can_drive_a_subset_until_a_landing() {
         "gait":{"rule":"pace","minHz":1,"maxHz":2,"runMinHz":2,"runMaxHz":3},
         "clips":{"greet":{"strideSync":{"nodes":["stride"],"periodMs":400,"untilMs":700}}}
     });
-    let actor = a.edited(w.clone()).unwrap();
+    let actor = configured(&a, &w).unwrap();
     let mut anim = actor.animator();
     let mut pose = Pose::default();
     pose.motion.phase = 0.5;
@@ -467,7 +470,7 @@ fn shared_stride_can_drive_a_subset_until_a_landing() {
     anim.animate(&actor.model, &actor.layers, pose, 100.);
     assert!((anim.world[0].w_axis.x - 0.35).abs() < 1e-6);
     w["motion"]["clips"]["greet"]["strideSync"]["periodMs"] = json!(1001);
-    assert!(a.edited(w).is_err());
+    assert!(configured(&a, &w).is_err());
 }
 
 /// A single triangle with a repeating fine checkerboard. A fraction of a

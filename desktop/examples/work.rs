@@ -2,7 +2,7 @@
 use any2cursor::{
     archive,
     library::{hash, read, write, Asset},
-    manifest::{MAX_MANIFEST, MAX_ZIP},
+    manifest::MAX_ZIP,
     Result,
 };
 use std::{
@@ -32,27 +32,25 @@ fn run() -> Result<()> {
         return Err(USAGE.into());
     }
     let asset = Asset::import(std::slice::from_ref(&source))?;
-    let title = asset.work["title"].as_str().unwrap_or_default();
+    let title = asset.work()["title"].as_str().unwrap_or_default();
     if action == "title" {
-        println!("{}", asset.work["title"]);
+        println!("{}", asset.work()["title"]);
         return Ok(());
     }
     println!(
         "{} · {} 段动画 · {} 条规则",
         title,
         asset.model.names.len(),
-        asset.work["rules"].as_array().map_or(0, Vec::len)
+        asset.work()["rules"].as_array().map_or(0, Vec::len)
     );
     if let Some(ref output) = dest {
         if let Some(dir) = output.parent() {
             fs::create_dir_all(dir).map_err(|err| err.to_string())?
         }
-        // Publishing an existing work must preserve the author's exact JSON,
-        // including numeric literals. Only editor exports need reserialization.
-        let original = read(&source.join("manifest.json"), MAX_MANIFEST)?;
-        let packed = archive::pack(&asset.bytes, &original)?;
+        // Pack the very same bytes validated by the player.
+        let packed = archive::pack(&asset.bytes, asset.manifest_bytes())?;
         let copy = Asset::from_zip(&packed)?;
-        if copy.work != asset.work || copy.id != asset.id {
+        if copy.manifest_bytes() != asset.manifest_bytes() || copy.id != asset.id {
             return Err("打包期间作品发生了变化。".into());
         }
         write(output, &packed)?;

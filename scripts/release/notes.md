@@ -17,7 +17,7 @@ Windows 下载单个 EXE，Mac 下载对应芯片的 DMG。每个应用都小于
 
 ## 选择作品
 
-应用和作品分开下载。已有作品或带动画的 GLB 模型时，可以直接导入。更新应用会保留作品库，想使用新版动作请另行导入新版作品。
+应用和作品分开下载。已有作品 ZIP 或配套的 GLB 模型和配置文件时，可以直接导入。更新应用会保留作品库，想使用新版动作请另行导入新版作品。
 
 - [琴音努努](https://github.com/{{repository}}/releases/download/{{tag}}/Kotone-Nunu-Cursor.zip)　快速折返时会回头，追急了会向前扑倒。跑动时在角色外按左键或右键出拳，按中键招手。点她摸头，点黄衫抱币。
 - [黑猫 Midnight](https://github.com/{{repository}}/releases/download/{{tag}}/Midnight-Cursor.zip)　按左右键抬爪，按中键伸出双爪。滚动滚轮翻跟头，轻轻晃动鼠标会眯眼，快速来回晃会转晕。
@@ -30,6 +30,6 @@ Windows 下载单个 EXE，Mac 下载对应芯片的 DMG。每个应用都小于
 2. 把作品 ZIP 拖进面板，或点「导入作品」选中它，无需解压作品。把鼠标移到面板外即可看到角色。
 3. 关掉面板后角色会继续运行。按 Ctrl + Alt + Shift + A（Mac 用 Control + Option + Shift + A）可暂停或继续。可以从系统托盘或菜单栏退出。
 
-点击会穿过角色，下方窗口也会收到操作。建议先点「怎么玩」试播。想听音效，到「日常偏好」里调高音量。
+点击会穿过角色，下方窗口也会收到操作。建议先点「怎么玩」试播。想听音效，在「播放设置」中调高音量。
 
 [使用指南](https://github.com/{{repository}}/blob/{{tag}}/desktop/README.md) · [文件校验和](https://github.com/{{repository}}/releases/download/{{tag}}/SHA256SUMS.txt)

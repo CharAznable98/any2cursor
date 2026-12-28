@@ -1,6 +1,6 @@
 import {AnimationClip,AnimationMixer,LoopOnce,LoopRepeat} from 'three';
 
-// Desktop and editor share the same clock and blending rules. Three's
+// Desktop and model viewer share the same clock and blending rules. Three's
 // fadeOut starts at full weight, even if a fade-in was only half complete.
 // Instead, start each transition at the weights of the last displayed pose.
 export function createAnimator(root,clips,names){
