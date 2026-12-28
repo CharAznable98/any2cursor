@@ -9,7 +9,12 @@
 #include <string.h>
 
 namespace {
-struct Paint{HDC dc;HFONT fonts[2][48];int clip;};
+struct Paint{
+    HDC dc;
+    HFONT fonts[2][48];
+    int clip;
+    Gdiplus::FontFamily family{panel_font()};
+};
 double scale=1;
 unsigned char *sound;
 bool tracking,hand;
@@ -25,8 +30,8 @@ void path(HDC dc,const RECT &r,uint32_t color,int radius,unsigned stroke){
         FillRect(dc,&r,(HBRUSH)GetStockObject(DC_BRUSH));
         return;
     }
-    Graphics g(dc);
     RECT clip;GetClipBox(dc,&clip);
+    Graphics g(dc);
     g.SetClip(Rect(clip.left,clip.top,clip.right-clip.left,clip.bottom-clip.top));
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetPixelOffsetMode(PixelOffsetModeHalf);
@@ -70,6 +75,30 @@ void picture(HDC dc,const RECT &r,const uint8_t *data,unsigned width,unsigned he
     }
     free(raw);
 }
+// Keep the shared layout in device-independent units. Classic DrawText can
+// snap CJK glyphs to embedded bitmap strikes, even with smoothing enabled.
+bool paint_label(Paint &p,const RECT &r,const wchar_t *label,int size,unsigned style,uint32_t color){
+    using namespace Gdiplus;
+    if(!p.family.IsAvailable())return false;
+    const bool bold=(style&4)!=0;
+    // Match the advance of the semibold AppKit headings at the same scale.
+    const int em=bold&&size>=18?size-1:size;
+    Font font(&p.family,(REAL)(em*scale),bold?FontStyleBold:FontStyleRegular,UnitPixel);
+    if(!font.IsAvailable())return false;
+    RECT clip;GetClipBox(p.dc,&clip);
+    Graphics g(p.dc);
+    g.SetClip(Rect(clip.left,clip.top,clip.right-clip.left,clip.bottom-clip.top));
+    g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+    StringFormat format(StringFormat::GenericTypographic());
+    format.SetFormatFlags(StringFormatFlagsNoWrap);
+    format.SetAlignment(style&1?StringAlignmentCenter:style&2?StringAlignmentFar:StringAlignmentNear);
+    format.SetLineAlignment(StringAlignmentCenter);
+    format.SetTrimming(StringTrimmingEllipsisCharacter);
+    SolidBrush brush(Color(0xff000000u|color));
+    RectF box((REAL)r.left,(REAL)r.top,(REAL)(r.right-r.left),(REAL)(r.bottom-r.top));
+    return g.DrawString(label,-1,&font,box,&format,&brush)==Ok;
+}
+// GDI fallback for fonts or styles unsupported by GDI+.
 HFONT label_font(HDC dc,int size,bool bold){
     const auto make=[&](int em){
         return CreateFontW(-em,0,0,0,bold?600:400,0,0,0,DEFAULT_CHARSET,
@@ -132,15 +161,17 @@ void draw_item(void *ctx,uint32_t kind,const Box *b,uint32_t color,int size,uint
         break;
     case 1:{
         if(!*text||size<1||size>=48)break;
+        wchar_t *label=wide(text);
+        if(!label)break;
+        if(paint_label(p,r,label,size,style,color)){free(label);break;}
         const bool bold=(style&4)!=0;
         auto &font=p.fonts[bold][size];
         if(!font)font=label_font(dc,size,bold);
         auto prev=SelectObject(dc,font);
         SetTextColor(dc,ink);
-        wchar_t *label=wide(text);
         UINT flags=DT_END_ELLIPSIS|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|
             (style&1?DT_CENTER:style&2?DT_RIGHT:DT_LEFT);
-        if(label)DrawTextW(dc,label,-1,&r,flags);
+        DrawTextW(dc,label,-1,&r,flags);
         free(label);SelectObject(dc,prev);break;
     }
     case 2:picture(dc,r,data,width,height);break;
