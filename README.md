@@ -1,6 +1,10 @@
 # Any2Cursor
 
-让琴音努努追着鼠标跑。她会在拐弯时回头，跑急了还会向前扑倒。你也可以换成黑猫 Midnight，或带上自己的 3D 角色。
+一款适用于 Windows 和 macOS 的 3D 桌面鼠标桌宠工具。
+
+Any2Cursor 封装了鼠标追踪、事件识别、实时渲染和动画控制等底层能力，支持不同造型、不同骨骼结构的 3D 模型。
+
+你可以使用现成的作品，也可以亲手制作模型和动画，赋予它独特的互动方式，打造属于自己的鼠标桌宠。
 
 [![琴音努努追着指针跑，停下来让你摸头，再挥手打招呼](media/companions.gif)](media/any2cursor.mp4?raw=true)
 
@@ -61,4 +65,4 @@ PR 合入 `main` 后，维护者在 [GitHub Actions](https://github.com/CharAzna
 
 ## 许可与致谢
 
-Any2Cursor 软件采用 [EESPL 2.0](LICENSE)。琴音努努的造型参考了毛绒娃娃和ひかく（@Hikaku_illust）的《努努图鉴》。[黑猫 Midnight](examples/midnight/README.md) 的角色与原始动作来自 [Cat Cursor](https://github.com/brocketdesign/cat-cursor)，经授权随本项目分发。角色素材的权利归各自权利人所有。
+Any2Cursor 软件采用 [EESPL 2.0](LICENSE)。琴音努努的造型参考了毛绒娃娃和ひかく（@Hikaku_illust）的《努努图鉴》。[黑猫 Midnight](examples/midnight/README.md) 的角色与原始动作来自 [Cat Cursor](https://github.com/brocketdesign/cat-cursor)。角色素材的权利归各自权利人所有。
