@@ -15,11 +15,7 @@ use zune_jpeg::{
 pub const BAD: &str = "模型结构无效，请重新导出 GLB 2.0";
 const LIMIT: &str = "请精简模型的网格、贴图、关节或关键帧";
 const TEXTURE: &str = "贴图须为内嵌 PNG 或 JPEG，单边不超过 4096 像素";
-pub struct Image {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
+pub use crate::texture::{Image, Mip, Texture};
 #[derive(Clone, Copy, Debug)]
 pub struct Trs {
     pub t: Vec3,
@@ -73,13 +69,6 @@ pub struct Channel {
 pub struct Clip {
     pub duration: f64,
     pub channels: Vec<Channel>,
-}
-#[derive(Clone, Copy)]
-pub struct Texture {
-    pub image: usize,
-    pub coord: usize,
-    pub wrap: [u32; 2],
-    pub nearest: bool,
 }
 #[derive(Clone)]
 pub struct Material {
@@ -413,11 +402,7 @@ impl<'a> Source<'a> {
                         .collect(),
                     _ => return Err(TEXTURE.into()),
                 };
-                Ok(Image {
-                    width,
-                    height,
-                    rgba,
-                })
+                Ok(Image::new(width, height, rgba))
             }
             "image/jpeg" => {
                 let opts = DecoderOptions::default()
@@ -433,11 +418,7 @@ impl<'a> Source<'a> {
                 if rgba.len() != (width * height * 4) as usize {
                     return Err(TEXTURE.into());
                 }
-                Ok(Image {
-                    width,
-                    height,
-                    rgba,
-                })
+                Ok(Image::new(width, height, rgba))
             }
             _ => Err(TEXTURE.into()),
         }
@@ -460,12 +441,15 @@ impl<'a> Source<'a> {
         } else {
             &V::Null
         };
-        Ok(Some(Texture {
+        let mag = s.num("magFilter", 9729.) as u32;
+        let min = s.num("minFilter", if mag == 9728 { 9728. } else { 9987. }) as u32;
+        Ok(Some(Texture::new(
             image,
-            coord: us(&v["texCoord"])?,
-            wrap: [s.num("wrapS", 10497.) as u32, s.num("wrapT", 10497.) as u32],
-            nearest: s["magFilter"] == 9728,
-        }))
+            us(&v["texCoord"])?,
+            [s.num("wrapS", 10497.) as u32, s.num("wrapT", 10497.) as u32],
+            mag,
+            min,
+        )))
     }
     fn material(&self, id: &V) -> Result<Material> {
         let m = if id.is_null() {
@@ -934,11 +918,16 @@ impl Model {
         let (names, clips) = source.clips(&nodes, &order)?;
         let durations = clips.iter().map(|c| c.duration).collect();
         let mut pixels = 24 * 1024 * 1024;
-        let images = doc
+        let mut images: Vec<Image> = doc
             .items("images")
             .iter()
             .map(|i| source.image(i, &mut pixels))
             .collect::<Result<_>>()?;
+        for texture in meshes.iter().flat_map(|m| m.material.maps.iter().flatten()) {
+            if texture.mip != Mip::Off {
+                images[texture.image].build_mips();
+            }
+        }
         let mut model = Self {
             nodes,
             order,

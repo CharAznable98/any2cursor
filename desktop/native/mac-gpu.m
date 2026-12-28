@@ -28,7 +28,7 @@ static MTL(CommandQueue) queue;
 static MTL(RenderPipelineState) pipeline;
 static MTL(DepthStencilState) depthState[2];
 static MTL(Texture) depth,color,textures[9];
-static MTL(SamplerState) samplers[18];
+static MTL(SamplerState) samplers[SAMPLER_COUNT];
 static MTL(Buffer) vertices[512],indices[512];
 static MTL(CommandBuffer) command;
 static MTL(RenderCommandEncoder) encoder;
@@ -69,7 +69,8 @@ static bool setup(void){
         [z release];if(!depthState[i])return false;
     }
     const uint8_t white[]={255,255,255,255};
-    if(!gpu_texture(0,1,1,white))return false;
+    const uint8_t *pixel=white;
+    if(!gpu_texture(0,1,1,1,&pixel))return false;
     surface=[[CAMetalLayer layer] retain];[surface setDevice:device];
     [surface setPixelFormat:MTLPixelFormatBGRA8Unorm];[surface setOpaque:NO];
     [surface setAllowsNextDrawableTimeout:YES];
@@ -108,21 +109,29 @@ bool gpu_begin(uint32_t side,float opacity){
     [encoder setRenderPipelineState:pipeline];
     return encoder!=nil;
 }
-bool gpu_texture(uint32_t index,uint32_t w,uint32_t h,const uint8_t *rgba){
+bool gpu_texture(uint32_t index,uint32_t w,uint32_t h,uint32_t levels,const uint8_t *const *rgba){
+    if(!levels||levels>MAX_LEVELS)return false;
     if(textures[index])return true;
-    MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
+    MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:(levels>1)];
     [d setUsage:MTLTextureUsageShaderRead];
     textures[index]=[device newTextureWithDescriptor:d];
-    [textures[index] replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:rgba bytesPerRow:w*4];
+    for(unsigned j=0;j<levels;j++){
+        [textures[index] replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:j withBytes:rgba[j] bytesPerRow:w*4];
+        if(w>1)w/=2;
+        if(h>1)h/=2;
+    }
     return textures[index]!=nil;
 }
 static bool sampling(unsigned i){
+    if(i>=SAMPLER_COUNT)return false;
     if(samplers[i])return true;
     const MTLSamplerAddressMode modes[]={MTLSamplerAddressModeRepeat,MTLSamplerAddressModeClampToEdge,MTLSamplerAddressModeMirrorRepeat};
     MTLSamplerDescriptor *s=[[MTLSamplerDescriptor alloc] init];
     [s setSAddressMode:modes[i%3]];[s setTAddressMode:modes[i/3%3]];
-    [s setMinFilter:i>=9?MTLSamplerMinMagFilterNearest:MTLSamplerMinMagFilterLinear];
-    [s setMagFilter:i>=9?MTLSamplerMinMagFilterNearest:MTLSamplerMinMagFilterLinear];
+    const unsigned filter=i/9,mip=filter/4;
+    [s setMinFilter:(filter&2)?MTLSamplerMinMagFilterNearest:MTLSamplerMinMagFilterLinear];
+    [s setMagFilter:(filter&1)?MTLSamplerMinMagFilterNearest:MTLSamplerMinMagFilterLinear];
+    [s setMipFilter:mip==2?MTLSamplerMipFilterLinear:mip?MTLSamplerMipFilterNearest:MTLSamplerMipFilterNotMipmapped];
     samplers[i]=[device newSamplerStateWithDescriptor:s];[s release];
     return samplers[i]!=nil;
 }
@@ -165,7 +174,7 @@ void gpu_reset(void){
 void gpu_close(void){
     [encoder endEncoding];encoder=nil;command=nil;drawable=nil;
     gpu_reset();DROP(textures[0]);DROP(depthState[0]);DROP(depthState[1]);DROP(depth);DROP(color);
-    for(int i=0;i<18;i++)DROP(samplers[i]);
+    for(int i=0;i<SAMPLER_COUNT;i++)DROP(samplers[i]);
     if(surface){[actorView setWantsLayer:NO];[actorView setLayer:nil];DROP(surface);}
     DROP(pipeline);DROP(queue);DROP(device);extent=0;
 }

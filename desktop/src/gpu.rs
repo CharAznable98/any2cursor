@@ -26,7 +26,7 @@ const _: () = assert!(
 );
 extern "C" {
     fn gpu_begin(side: u32, opacity: f32) -> bool;
-    fn gpu_texture(id: u32, w: u32, h: u32, rgba: *const u8) -> bool;
+    fn gpu_texture(id: u32, w: u32, h: u32, levels: u32, rgba: *const *const u8) -> bool;
     fn gpu_draw(draw: *const MeshDraw) -> bool;
     fn gpu_end() -> bool;
     fn gpu_close();
@@ -75,7 +75,24 @@ fn hardware(m: &Model, a: &Animator, pose: Pose, view: View) -> bool {
         return false;
     }
     for (i, img) in m.images.iter().enumerate() {
-        if !unsafe { gpu_texture(1 + i as u32, img.width, img.height, img.rgba.as_ptr()) } {
+        // From 4096 x 4096 down to 1 x 1. The adapter borrows the pointers
+        // synchronously and uploads each image once per resource lifetime.
+        let mut data = [std::ptr::null(); 13];
+        if img.levels() > data.len() {
+            return false;
+        }
+        for (j, p) in data.iter_mut().enumerate().take(img.levels()) {
+            *p = img.level(j).2.as_ptr();
+        }
+        if !unsafe {
+            gpu_texture(
+                1 + i as u32,
+                img.width,
+                img.height,
+                img.levels() as u32,
+                data.as_ptr(),
+            )
+        } {
             return false;
         }
     }
@@ -100,7 +117,10 @@ fn hardware(m: &Model, a: &Animator, pose: Pose, view: View) -> bool {
         for (j, t) in mesh.material.maps.iter().enumerate() {
             if let Some(t) = t {
                 draw.textures[j] = 1 + t.image as u32;
-                draw.samplers[j] = wrap(t.wrap[0]) + 3 * wrap(t.wrap[1]) + 9 * u32::from(t.nearest);
+                // See gpu.h. 9 address pairs x 4 min/mag pairs x 3 mip modes.
+                let filter =
+                    u32::from(t.mag_nearest) + 2 * u32::from(t.min_nearest) + 4 * t.mip as u32;
+                draw.samplers[j] = wrap(t.wrap[0]) + 3 * wrap(t.wrap[1]) + 9 * filter;
             }
         }
         if !unsafe { gpu_draw(&draw) } {

@@ -21,6 +21,7 @@ enum {
     MTLTextureType2DMultisample=4, MTLTextureUsageRenderTarget=4, MTLTextureUsageShaderRead=1, MTLStorageModePrivate=2,
     MTLBlendFactorOne=1, MTLBlendFactorOneMinusSourceAlpha=5, MTLCompareFunctionLessEqual=3,
     MTLResourceStorageModeShared=0, MTLSamplerMinMagFilterNearest=0, MTLSamplerMinMagFilterLinear=1,
+    MTLSamplerMipFilterNotMipmapped=0, MTLSamplerMipFilterNearest=1, MTLSamplerMipFilterLinear=2,
     MTLSamplerAddressModeClampToEdge=0, MTLSamplerAddressModeRepeat=2, MTLSamplerAddressModeMirrorRepeat=3,
     MTLCullModeNone=0, MTLCullModeBack=2, MTLWindingClockwise=0, MTLWindingCounterClockwise=1,
     MTLPrimitiveTypePoint=0, MTLPrimitiveTypeLine=1, MTLPrimitiveTypeTriangle=3, MTLIndexTypeUInt32=1
@@ -58,6 +59,7 @@ extern id MTLCreateSystemDefaultDevice(void);
 - (void)setTAddressMode:(NSUInteger)v;
 - (void)setMinFilter:(NSUInteger)v;
 - (void)setMagFilter:(NSUInteger)v;
+- (void)setMipFilter:(NSUInteger)v;
 @end
 @interface MTLRenderPassDescriptor:NSObject
 + (id)renderPassDescriptor;

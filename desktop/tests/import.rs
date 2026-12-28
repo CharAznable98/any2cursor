@@ -450,3 +450,102 @@ fn shared_stride_can_drive_a_subset_until_a_landing() {
     w["motion"]["clips"]["greet"]["strideSync"]["periodMs"] = json!(1001);
     assert!(a.edited(w).is_err());
 }
+
+/// A single triangle with a repeating fine checkerboard. A fraction of a
+/// pixel of motion should not change its average colour under minification.
+#[test]
+fn a_minified_texture_is_stable_under_subpixel_motion() {
+    let (mut g, mut body) = fixture();
+    let uv = [0f32, 0., 32., 0., 16., 32.];
+    g["bufferViews"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"buffer":0,"byteOffset":body.len(),"byteLength":24}));
+    body.extend(uv.into_iter().flat_map(f32::to_le_bytes));
+    g["accessors"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"bufferView":3,"componentType":5126,"type":"VEC2","count":3}));
+    let part = &mut g["meshes"][0]["primitives"][0];
+    part["attributes"]["TEXCOORD_0"] = json!(3);
+    part["material"] = json!(0);
+    let mut png = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut png, 16, 16);
+        enc.set_color(png::ColorType::Rgb);
+        let data = (0..256)
+            .flat_map(|i| [if (i + i / 16) % 2 == 0 { 0 } else { 255 }; 3])
+            .collect::<Vec<u8>>();
+        enc.write_header().unwrap().write_image_data(&data).unwrap();
+    }
+    g["bufferViews"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"buffer":0,"byteOffset":body.len(),"byteLength":png.len()}));
+    body.extend(png);
+    g["buffers"][0]["byteLength"] = json!(body.len());
+    body.resize(body.len().next_multiple_of(4), 0);
+    g["images"] = json!([{"bufferView":4,"mimeType":"image/png"}]);
+    g["textures"] = json!([{"source":0,"sampler":0}]);
+    g["materials"] = json!([{"doubleSided":true,"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0.}}]);
+    let mut raster = Raster::default();
+    for mode in ["OPAQUE", "MASK"] {
+        g["materials"][0]["alphaMode"] = json!(mode);
+        for filter in [9987, 9729] {
+            g["samplers"] = json!([{"minFilter":filter,"magFilter":9729}]);
+            let model = Model::load(&glb(&g, &body)).unwrap();
+            let mut animator = Animator::new(&model);
+            let pose = Pose {
+                base: Track::manual(0, 0., true),
+                ..Pose::default()
+            };
+            animator.animate(&model, &[], pose, 0.);
+            let mut render = |dx| {
+                let mut view = View::new(164, 164);
+                view.offset.x = dx;
+                raster.draw(&model, &animator, pose, view);
+                let row = &raster.pixels[4 * (82 * 164 + 68)..4 * (82 * 164 + 96)];
+                assert!(row.chunks_exact(4).all(|p| p[3] == 255));
+                row.to_vec()
+            };
+            let diff = render(0.)
+                .iter()
+                .zip(render(0.14))
+                .map(|(a, b)| a.abs_diff(b))
+                .max()
+                .unwrap();
+            // An explicit non-mipmapped sampler is a positive control: it must
+            // still sample the full-resolution pattern selected by the author.
+            if filter == 9987 {
+                assert!(diff <= 1, "{mode}: {diff}");
+            } else {
+                assert!(diff > 10, "{mode}: {diff}");
+            }
+        }
+    }
+}
+
+#[test]
+fn coverage_smooths_thin_edges_without_darkening_transparent_pixels() {
+    let model = sample().model;
+    let mut animator = Animator::new(&model);
+    let pose = Pose {
+        base: Track::manual(0, 0., true),
+        ..Pose::default()
+    };
+    animator.animate(&model, &[], pose, 0.);
+    let mut raster = Raster::default();
+    raster.draw(&model, &animator, pose, View::new(164, 164));
+    let solid = raster.pixels.chunks_exact(4).find(|p| p[3] == 255).unwrap();
+    let mut edges = 0;
+    for p in raster
+        .pixels
+        .chunks_exact(4)
+        .filter(|p| p[3] > 0 && p[3] < 255)
+    {
+        edges += 1;
+        assert!(matches!(p[3], 64 | 128 | 191));
+        assert_eq!(&p[..3], &solid[..3]);
+    }
+    assert!(edges > 50);
+}
