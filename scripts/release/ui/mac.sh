@@ -2,7 +2,9 @@
 set -euo pipefail
 dir=$(dirname "$0")
 cd desktop/release/publish
-unzip -q Any2Cursor-macOS-arm64.zip
+arch=$(uname -m)
+if [[ "$arch" == "x86_64" ]]; then arch=x64; fi
+unzip -q "Any2Cursor-macOS-$arch.zip"
 codesign --verify --deep --strict Any2Cursor.app
 xcrun clang -arch arm64 -arch x86_64 -fobjc-arc -framework AppKit -framework CoreGraphics \
     "$GITHUB_WORKSPACE/$dir/mac.m" -o window

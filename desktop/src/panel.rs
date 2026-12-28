@@ -32,6 +32,16 @@ const CENTER: u32 = 1;
 const RIGHT: u32 = 2;
 const BOLD: u32 = 4;
 
+// Match FULL_SCREEN and EXCLUDED in native/shell.h. These two contexts
+// stop the actor and its input worker without changing the user's preference.
+fn auto_pause_hint(context: u8) -> Option<&'static str> {
+    match context {
+        3 => Some("退出全屏后，角色会自动恢复。"),
+        4 => Some("切换到暂停名单外的应用后，角色会自动恢复。"),
+        _ => None,
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Rect {
@@ -483,6 +493,8 @@ impl Panel {
             return;
         } else if app.prefs.paused {
             ("已暂停显示", MUTED)
+        } else if auto_pause_hint(app.context).is_some() {
+            ("已自动暂停", MUTED)
         } else {
             ("正在桌面显示", OK)
         };
@@ -916,12 +928,12 @@ impl Panel {
         y += 46;
         let status = if app.prefs.paused {
             "已暂停，恢复后继续跟随。"
+        } else if let Some(hint) = auto_pause_hint(app.context) {
+            hint
         } else if app.pointer == "blocked" {
             "指针样式不可用，已恢复系统指针。"
         } else if app.input == "limited" {
             "鼠标监听受限，目前只跟随移动。"
-        } else if app.context > 2 {
-            "全屏或暂停名单生效中。"
         } else if app.software {
             "正在使用软件绘图。"
         } else {

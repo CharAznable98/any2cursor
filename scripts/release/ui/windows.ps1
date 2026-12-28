@@ -11,23 +11,35 @@ public static class PanelCapture {
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd,out Rect r);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string className, string title);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    // MainWindowHandle can be the always-on-top actor instead of the panel.
+    public static IntPtr FindPanel(int processId) {
+        IntPtr hwnd = FindWindow("Any2Cursor.Main", null);
+        uint owner;
+        if (IsWindowVisible(hwnd) && GetWindowThreadProcessId(hwnd, out owner) != 0 && owner == processId) return hwnd;
+        return IntPtr.Zero;
+    }
 }
 '@
 [void][PanelCapture]::SetProcessDPIAware()
 
+$arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'x64' }
+$processName = "Any2Cursor-Windows-$arch"
 Set-Location desktop/release/publish
 New-Item -ItemType Directory -Name shots | Out-Null
 function Save-Panel([string]$name) {
-    $app = Start-Process -FilePath .\Any2Cursor-Windows-x64.exe -PassThru
+    $app = Start-Process -FilePath ".\$processName.exe" -PassThru
     try {
         for($i=0;$i -lt 80;$i++) {
             Start-Sleep -Milliseconds 150
             $app.Refresh()
             if($app.HasExited){ throw "Failed to start $($app.ExitCode)" }
-            $hwnd = $app.MainWindowHandle
-            if($hwnd -ne 0){break}
+            $hwnd = [PanelCapture]::FindPanel($app.Id)
+            if($hwnd -ne [IntPtr]::Zero){break}
         }
-        if(!$hwnd){throw 'Main window missing'}
+        if($hwnd -eq [IntPtr]::Zero){throw 'Panel window missing'}
         $cl = New-Object PanelCapture+Rect
         $fr = New-Object PanelCapture+Rect
         [void][PanelCapture]::GetClientRect($hwnd,[ref]$cl)
@@ -45,7 +57,7 @@ function Save-Panel([string]$name) {
         $bmp.Save((Join-Path $pwd "shots/$name.png"),[Drawing.Imaging.ImageFormat]::Png)
         $g.Dispose()
         $bmp.Dispose()
-        $processes = @(Get-Process -Name Any2Cursor-Windows-x64)
+        $processes = @(Get-Process -Name $processName)
         if ($name -eq 'settings' -and $processes.Count -ne 2){throw 'Mouse worker is missing'}
     } finally {
         if(!$app.HasExited){ $app.Kill(); $app.WaitForExit() }
@@ -57,4 +69,4 @@ if ($LASTEXITCODE){throw 'Could not stage the work'}
 Save-Panel 'settings'
 # The watchdog must exit even if its parent process was abruptly terminated.
 Start-Sleep -Seconds 2
-if (Get-Process -Name Any2Cursor-Windows-x64 -ErrorAction SilentlyContinue){throw 'Orphaned mouse worker'}
+if (Get-Process -Name $processName -ErrorAction SilentlyContinue){throw 'Orphaned mouse worker'}

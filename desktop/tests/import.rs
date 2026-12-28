@@ -288,6 +288,16 @@ fn welcome_and_preview_use_only_the_current_work() {
     }
     assert_eq!(app.page, Page::Home, "{}", app.status);
     assert_eq!(app.stage.as_ref().unwrap().asset.id, asset.id);
+    app.status.clear();
+    // Typing and menus keep the actor running. Full-screen and excluded apps
+    // stop it, including its input worker, until the foreground changes.
+    for context in [1, 2, 3, 4, 0] {
+        app.context = context;
+        ui.layout(&app);
+        let has = |text: &str| ui.items.iter().any(|item| item.text == text);
+        assert_eq!(has("已自动暂停"), matches!(context, 3 | 4));
+        assert_eq!(has("正在桌面显示"), context <= 2);
+    }
     // Queue two different views of the same GLB. No stale frame can be
     // painted under the labels of a new view, even if the upload finishes late.
     app.action(Action::Page(Page::Guide));

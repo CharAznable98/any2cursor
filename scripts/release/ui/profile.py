@@ -21,5 +21,8 @@ for field, data, ext in [("model", model, "glb"), ("manifest", manifest, "json")
     path = works / (field + "s") / (entry[field] + "." + ext)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
+# A hosted Windows desktop may have a full-screen shell in front. Keep
+# the worker running for the startup and orphan-process checks.
+prefs = {"pauseFullscreen": False} if sys.platform == "win32" else {}
 with (works / "desktop.json").open("x", encoding="utf8") as out:
-    json.dump(dict(entries=[entry], active=entry["key"]), out)
+    json.dump(dict(entries=[entry], active=entry["key"], prefs=prefs), out)
