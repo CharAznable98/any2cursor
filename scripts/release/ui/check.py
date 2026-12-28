@@ -7,9 +7,9 @@ welcome = Image.open(shots / "welcome.png").convert("RGB")
 settings = Image.open(shots / "settings.png").convert("RGB")
 assert welcome.size == settings.size
 scale = welcome.width / 968
-assert scale in (1, 2), ("unexpected display scale", welcome.size)
+assert scale in (1, 1.25, 1.5, 1.75, 2), ("unexpected display scale", welcome.size)
 # Ignore just the system title bar, which is part of a macOS window capture.
-y0 = next(y for y in range(70 * int(scale)) if welcome.getpixel((100, y)) == (250, 250, 255))
+y0 = next(y for y in range(round(70 * scale)) if welcome.getpixel((100, y)) == (250, 250, 255))
 w, h = 968, round((welcome.height - y0) / scale)
 assert 580 <= h <= 704, (w, h)
 print("Client area", w, h, "scale", scale)
@@ -34,6 +34,7 @@ def centered(name, image, box, x, y, min_width, select=lambda v: v < 175):
 
 
 top = (h - 300) // 2 - 9
+centered("illustration", welcome, (0, top, w, top + 148), 484, top + 75, 150, lambda v: v < 232)
 centered("title", welcome, (0, top + 155, w, top + 199), 484, top + 178, 204)
 centered("hint", welcome, (0, top + 200, w, top + 232), 484, top + 215, 205)
 centered("button", welcome, (0, top + 245, w, top + 307), 484, top + 277, 178)
