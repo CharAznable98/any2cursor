@@ -1,4 +1,8 @@
-让琴音努努或黑猫 Midnight 追着鼠标跑。你可以在作品库里切换角色，也可以导入自己的 3D 模型，为点击、移动和滚轮选择动画。
+一款适用于 Windows 和 macOS 的 3D 桌面鼠标桌宠工具。
+
+Any2Cursor 封装了鼠标追踪、事件识别、实时渲染和动画控制等底层能力，支持不同造型、不同骨骼结构的 3D 模型。
+
+你可以使用现成的作品，也可以亲手制作模型和动画，赋予它独特的互动方式，打造属于自己的鼠标桌宠。
 
 ## 先下载应用
 
@@ -18,7 +22,7 @@ Windows 下载单个 EXE，Mac 下载对应芯片的 DMG。每个应用都小于
 - [琴音努努](https://github.com/{{repository}}/releases/download/{{tag}}/Kotone-Nunu-Cursor.zip)　快速折返时会回头，追急了会向前扑倒。跑动时在角色外按左键或右键出拳，按中键招手。点她摸头，点黄衫抱币。
 - [黑猫 Midnight](https://github.com/{{repository}}/releases/download/{{tag}}/Midnight-Cursor.zip)　按左右键抬爪，按中键伸出双爪。滚动滚轮翻跟头，轻轻晃动鼠标会眯眼，快速来回晃会转晕。
 
-黑猫的角色与原始动作来自 [Cat Cursor](https://github.com/brocketdesign/cat-cursor)，经授权随本项目分发。
+黑猫的角色与原始动作来自 [Cat Cursor](https://github.com/brocketdesign/cat-cursor)。
 
 ## 开始使用
 
