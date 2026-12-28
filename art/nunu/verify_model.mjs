@@ -10,7 +10,7 @@ import {createOrbitTracker} from '../../review/orbit.mjs';
 import {fileURLToPath} from 'node:url';
 process.chdir(fileURLToPath(new URL('.',import.meta.url)));
 
-const folder=process.argv.includes('--compact')?'../../examples/nunu-desktop':'../../examples/nunu';
+const folder=process.argv.includes('--compact')?'../../examples/nunu-desktop':'build/detail';
 const data=await readFile(folder+'/model.glb');
 const {names,issues,bones}=await inspect(data);
 assert.equal(issues.numWarnings,0);

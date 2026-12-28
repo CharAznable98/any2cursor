@@ -1,7 +1,8 @@
 //! Pack and re-open a work using exactly the same validation as the desktop.
 use any2cursor::{
-    library::{hash, read, Asset},
-    manifest::MAX_ZIP,
+    archive,
+    library::{hash, read, write, Asset},
+    manifest::{MAX_MANIFEST, MAX_ZIP},
     Result,
 };
 use std::{
@@ -46,9 +47,16 @@ fn run() -> Result<()> {
         if let Some(dir) = output.parent() {
             fs::create_dir_all(dir).map_err(|err| err.to_string())?
         }
-        asset.export(output, "zip")?;
-        let copy = Asset::import(std::slice::from_ref(output))?;
+        // Publishing an existing work must preserve the author's exact JSON,
+        // including numeric literals. Only editor exports need reserialization.
+        let original = read(&source.join("manifest.json"), MAX_MANIFEST)?;
+        let packed = archive::pack(&asset.bytes, &original)?;
+        let copy = Asset::from_zip(&packed)?;
         if copy.work != asset.work || copy.id != asset.id {
+            return Err("打包期间作品发生了变化。".into());
+        }
+        write(output, &packed)?;
+        if read(output, MAX_ZIP)? != packed {
             return Err("作品包回读不一致。".into());
         }
     }

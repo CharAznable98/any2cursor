@@ -30,7 +30,7 @@ def snapshot(page,name):
 def inspect_viewer(browser):
     page=load(browser,build/'Kotone-Nunu.html',960,758)
     page.wait_for_selector('#doll[data-ready=true]')
-    full=root/'examples/nunu'
+    full=build/'detail'
     names=list(json.loads((full/'manifest.json').read_text())['clipLabels'])
     assert page.locator('#motions button').count()==len(names)==17
     snapshot(page,'album')
@@ -189,8 +189,8 @@ def inspect_editor(browser):
     page.set_viewport_size({'width':1280,'height':856})
     print('Long chase, rule-controlled trip, recovery, disable and cancellation OK',flush=True)
     # Switch back to the unmodified sample before checking exported bytes.
-    page.click('[data-demo=miso]')
-    page.locator('#name').filter(has_text='味噌').wait_for()
+    page.click('[data-demo=midnight]')
+    page.locator('#name').filter(has_text='Midnight').wait_for()
     page.click('[data-demo=nunu-desktop]')
     page.locator('#name').filter(has_text='琴音努努').wait_for()
     download(page,'#download',compact/'model.glb')

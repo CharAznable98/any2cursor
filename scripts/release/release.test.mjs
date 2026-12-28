@@ -70,7 +70,8 @@ async function files(t){
 
 test('the staging directory must contain exactly the intended, unmodified files',async t=>{
   const dir=await files(t);
-  assert.equal((await verifyAssets(dir)).length,8);
+  assert.deepEqual(works,{'Kotone-Nunu-Cursor.zip':'nunu-desktop','Midnight-Cursor.zip':'midnight'});
+  assert.equal((await verifyAssets(dir)).length,names.length);
   await writeFile(join(dir,'leftover.zip'),'old');
   await assert.rejects(verifyAssets(dir),/多余文件/);
   await rm(join(dir,'leftover.zip'));
@@ -147,7 +148,7 @@ async function fixture(t,{tag='1.2.3',existing,annotated=false}={}){
       const asset={id:100+state.uploads.length,name,digest,size:bytes.length,state:'uploaded'};
       release.assets.push(asset);
       state.uploads.push(name);
-      if(state.uploads.length===8)state.onLastUpload?.(release);
+      if(state.uploads.length===names.length)state.onLastUpload?.(release);
       return Response.json(asset);
     }
     if(path.startsWith('/releases/assets/')&&method==='DELETE'){
@@ -163,7 +164,7 @@ async function fixture(t,{tag='1.2.3',existing,annotated=false}={}){
   return state;
 }
 
-test('stable tags start as drafts and publish only after all eight uploads',async t=>{
+test('stable tags start as drafts and publish only after every upload',async t=>{
   const state=await fixture(t);
   const release=await state.run();
   assert.equal(release.draft,false);
@@ -209,7 +210,7 @@ test('annotated tags reuse a hand-written draft and resume interrupted uploads',
   const existing=draft();
   existing.assets.push({id:1,name:apps[0],state:'starter'});
   const state=await fixture(t,{tag,existing,annotated:true});
-  state.fail='Miso-Cursor.zip';
+  state.fail='Midnight-Cursor.zip';
   await assert.rejects(state.run(),/HTTP 502/);
   assert.equal(existing.draft,true);
   assert.ok(existing.assets.length>0);

@@ -6,7 +6,7 @@ npm ci
 node build.mjs --nunu
 ~~~
 
-生成的编辑器位于 `review/dist/Any2Cursor-Kotone-Nunu.html`。默认构建仍使用原有的两个示例。
+生成的编辑器位于 `review/dist/Any2Cursor-Kotone-Nunu.html`。此页面打开时显示琴音努努，也可切换到黑猫 Midnight。
 
 ## 模型结构
 
@@ -36,7 +36,7 @@ node build.mjs --nunu
 
 直接看成品无需安装构建工具。下面的命令在 Linux 上使用 Python 3.12、NumPy 2.3.5、SciPy 1.17.0、Matplotlib 3.10.8、C++17、Node.js 24、Blender 4.3.2 验证。要重建浏览器预览，请先在 review 中安装锁文件里的依赖。录制与浏览器测试另外使用 Python Playwright、Chromium 和带 libx264 的 FFmpeg。可用 CHROMIUM、BLENDER 和 THREADS 环境变量指定可执行文件或线程数。
 
-在 art/nunu 中执行，建议先备份自己改动过的两个示例目录。生成模型会更新示例里的 GLB，并把精细版的清单同步给桌面版。Blender 输出写入 build，保留目录中现有的可编辑项目。
+在 art/nunu 中执行，生成模型会更新 `examples/nunu-desktop/model.glb`。两种精度共用该目录下的清单。精细模型写入 `build/detail/`，Blender 工程和预览也只在本地生成。
 
 ~~~bash
 bash make.sh models
@@ -47,7 +47,7 @@ bash make.sh pictures
 bash make.sh movie
 ~~~
 
-- **models** 生成织物贴图，烘焙短距离遮挡，写入两个示例。build/tailor.glb 供 Blender 读取。
+- **models** 生成织物贴图，烘焙短距离遮挡，生成桌面版和精细版。build/tailor.glb 供 Blender 读取。
 - **blend** 转换坐标、设置动画与摄影棚，保存并重新打开 build/Kotone-Nunu.blend。
 - **preview** 用 Khronos 校验器及项目清单校验器检查两个模型，生成 build/Kotone-Nunu.html 与预装作品的编辑器。
 - **verify** 检查表情交接和动画循环，复查 Blender 贴图与动作，再用 Chromium 测试触发、下载和手机尺寸布局。
@@ -56,7 +56,7 @@ bash make.sh movie
 
 两只拳头各有独立控制骨 `Mitt.L` 和 `Mitt.R`，分别跟随左右袖子。原来的 22 个关节保留原有顺序。每次出拳持续 0.6 秒。在 30 fps 的第 0–18 帧内，先收手下沉，随后迈步、拧肩、伸拳，第 6 帧达到最大距离，另一只手护在胸前。左右动作共用运动曲线，沿局部 +Z 前伸，头、绣字、衣服和辫子保持原始朝向。
 
-作品的预设事件把左键单击、右键按下、中键按下分别映射到 `punchLeft`、`punchRight`、`wave`。左键点到黄衫时优先抱币，点中其余角色区域时摸头。用编辑器里的「自定义规则」调整这两个[区域条件](../../docs/06-rules.md)。命中时点击仍会传给下方应用。
+作品的预设事件把左键单击、右键按下、中键按下分别映射到 `punchLeft`、`punchRight`、`wave`。左键点到黄衫时优先抱币，点中其余角色区域时摸头。用编辑器里的「自定义规则」调整这两个区域条件。命中时点击仍会传给下方应用。
 
 `follow` 使用 30 fps 下的 14 帧步态循环。`fall` 时长 2.2 秒，根骨绕局部 X 轴向前俯，双手在第 13 帧撑地，第 15 帧脸部受压，辫子随后落下。回弹后抬头，双手撑起，再站稳。这里以第 0 帧为起点。生成时按骨骼权重计算发辫和身体的最低点，使接地高度随姿势变化。两种精度共用同一组动作。触发条件写在[作品清单](../../examples/nunu-desktop/manifest.json)中。
 

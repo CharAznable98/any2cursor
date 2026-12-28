@@ -12,7 +12,7 @@ from nunu import sew,V,F,K,E,B,T
 from sewing import normalize,linear,clamp,Piece
 CACHE=Path("build")
 CACHE.mkdir(exist_ok=True)
-OUT=Path('../../examples/nunu')
+OUT=CACHE/'detail'
 
 def occlusion(pieces):
     xyz=np.vstack([p.p for p in pieces])
@@ -227,3 +227,4 @@ if __name__=='__main__':
     ao=occlusion(pieces)
     export(False,pieces,ao)
     export(True,pieces,ao)
+    (OUT/'manifest.json').write_bytes(Path('../../examples/nunu-desktop/manifest.json').read_bytes())

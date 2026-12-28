@@ -1,4 +1,5 @@
 // Golden replay produced by the independent JS SDK, never run by the player.
+import works from '../../examples/works.json' with {type:'json'};
 import {readFileSync} from 'node:fs';
 import {createSession} from '../../review/sdk.mjs';
 const out=o=>console.log(JSON.stringify(o));
@@ -8,7 +9,7 @@ function emit(session,atMs,events){
  out([atMs,events,center.x,center.y,yaw,p.event,p.clip,p.underlay?.clip??null,b.phase??null,b.partnerWeight??null,
    session.inspect().state,p.loop,p.startedMs,p.mirrorX??false,b.elapsedMs??atMs-b.startedMs,b.rate??1]);
 }
-for(const example of ['nunu-desktop','miso','pepper']){
+for(const example of Object.values(works)){
  const read=name=>readFileSync(new URL('../../examples/'+example+'/'+name,import.meta.url));
  const bytes=read('model.glb'),doc=JSON.parse(bytes.subarray(20,20+bytes.readUInt32LE(12)));
  const durations=new Map(doc.animations.map(a=>[a.name,1000*Math.max(...a.samplers.map(s=>doc.accessors[s.input].max[0]))]));
@@ -39,7 +40,10 @@ for(const example of ['nunu-desktop','miso','pepper']){
   run('fixed',3,(t,i)=>t>2.1?[]:[['motion',x+Math.cos(t*Math.PI*2)*size*.7,y+Math.sin(t*Math.PI*2)*size*.7]]);
   const events=new Map([[0,[['motion',x,y]]],[1,[['leftDown',x,y]]],[2,[['leftUp',x,y]]],[3,[['leftDown',x,y]]],[4,[['leftUp',x,y]]],[10,[['wheel',x,y,0,1]]],[15,[['wheel',x,y,0,-1]]],[20,[['leftDown',x,y,1]]],[100,[['motion',x+80,y,1]]],[102,[['leftUp',x+80,y]]],[160,[['leftDown',x,y+size*.26]]],[162,[['leftUp',x,y+size*.26]]]]);
   run('fixed',6,(t,i)=>events.get(i)??[]);
-  if(hz===60&&size===96)run('base',33,(t,i)=>[0,500,1950].includes(i)?[['motion',x+Math.floor(t),y]]:[]);
+  if(hz===60&&size===96){
+   const wake=original.recognition.inactiveAfterMs/1000+.5;
+   run('base',wake+2,(t,i)=>i===0||i===wake*hz?[['motion',x+Math.floor(t),y]]:[]);
+  }
  }
 }
 

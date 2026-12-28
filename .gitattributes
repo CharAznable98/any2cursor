@@ -4,4 +4,6 @@ LICENSE -text
 *.png binary
 *.gif binary
 *.glb binary
-*.blend binary
+*.webp binary
+*.mp4 binary
+examples/**/manifest.json text eol=lf

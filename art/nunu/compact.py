@@ -88,5 +88,4 @@ def export():
     print('Compact mesh',sum(len(p.p) for p in parts),'vertices',
           sum(len(p.tris) for p in parts),'triangles',len(groups),'draw groups')
     # File names and contents of the behaviour manifest stay identical.
-    (out/'manifest.json').write_bytes(Path('../../examples/nunu/manifest.json').read_bytes())
 if __name__=='__main__':export()

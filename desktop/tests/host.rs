@@ -310,3 +310,86 @@ fn kotone_fabric_is_stable_during_slow_motion() {
         }
     }
 }
+
+#[test]
+fn midnight_mouse_buttons_wheel_and_rest() {
+    let cat =
+        Asset::import(&[PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/midnight")])
+            .unwrap();
+    let screens = displays();
+    let prefs = Prefs::default();
+    let mut stage = Stage::new(cat.clone());
+    let mut step = |frame, sample: &str| {
+        let t = f64::from(frame) * 1000. / 60.;
+        let packet = format!("700 500\n{sample}");
+        stage
+            .tick(&screens, &prefs, 0, t, &packet)
+            .unwrap()
+            .pose
+            .top()
+    };
+    step(0, "");
+    for (start, button, mask, clip) in [
+        (20, "left", 1, "leftPaw"),
+        (70, "right", 2, "rightPaw"),
+        (120, "middle", 4, "bothPaws"),
+    ] {
+        let down = format!("{button}Down 700 500 {mask} 0 0");
+        let up = format!("{button}Up 700 500 0 0 0");
+        for i in 0..20 {
+            let pose = step(start + i, if i == 0 { &down } else { "" });
+            assert_eq!(cat.model.names[pose.clip], clip);
+            if i >= 10 {
+                assert_eq!(pose.elapsed, 160.);
+            }
+        }
+        step(start + 20, &up);
+        assert!(step(start + 21, "").elapsed > 160.);
+        assert_eq!(cat.model.names[step(start + 49, "").clip], "idle");
+    }
+    assert_eq!(
+        cat.model.names[step(180, "wheel 700 500 0 1 0").clip],
+        "roll"
+    );
+    for (delta, clip) in [
+        (21, "idle"),
+        (361, "sit"),
+        (841, "stretch"),
+        (980, "sit"),
+        (2401, "sleep"),
+    ] {
+        assert_eq!(cat.model.names[step(180 + delta, "").clip], clip);
+    }
+    assert_eq!(
+        cat.model.names[step(2600, "motion 701 500 0 0 0").clip],
+        "wake"
+    );
+}
+
+#[test]
+fn midnight_shake_intensity() {
+    let cat =
+        Asset::import(&[PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/midnight")])
+            .unwrap();
+    let screens = displays();
+    let prefs = Prefs::default();
+    for (amplitude, hz, expected) in [(35., 3., "purr"), (100., 4., "fall")] {
+        let mut stage = Stage::new(cat.clone());
+        let mut seen = false;
+        for i in 0..130 {
+            let time = f64::from(i) / 60.;
+            let dx = amplitude * (std::f64::consts::TAU * hz * time).sin();
+            let x = 700. + dx.round();
+            let packet = format!("{x} 500\nmotion {x} 500 0 0 0");
+            let frame = stage
+                .tick(&screens, &prefs, 0, time * 1000., &packet)
+                .unwrap();
+            let name = cat.model.names[frame.pose.top().clip].as_str();
+            if matches!(name, "purr" | "fall") {
+                assert_eq!(name, expected);
+                seen = true;
+            }
+        }
+        assert!(seen, "missing {expected}");
+    }
+}

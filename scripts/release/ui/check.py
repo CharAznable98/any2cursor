@@ -5,7 +5,8 @@ from PIL import Image
 shots = Path("desktop/release/publish/shots")
 welcome = Image.open(shots / "welcome.png").convert("RGB")
 settings = Image.open(shots / "settings.png").convert("RGB")
-assert welcome.width == settings.width, (welcome.size, settings.size)
+midnight = Image.open(shots / "midnight.png").convert("RGB")
+assert welcome.width == settings.width == midnight.width, (welcome.size, settings.size, midnight.size)
 scale = welcome.width / 968
 assert scale in (1, 1.25, 1.5, 1.75, 2), ("unexpected display scale", welcome.size)
 # Windows captures the client area. AppKit includes the title bar and a
@@ -14,7 +15,7 @@ assert scale in (1, 1.25, 1.5, 1.75, 2), ("unexpected display scale", welcome.si
 first_row = next(y for y in range(round(70 * scale)) if welcome.getpixel((100, y)) == (250, 250, 255))
 y0 = max(0, first_row - round(scale))
 w = 968
-for name, image in [("welcome", welcome), ("settings", settings)]:
+for name, image in [("welcome", welcome), ("settings", settings), ("midnight", midnight)]:
     height = round((image.height - y0) / scale)
     assert 580 <= height <= 704, (name, w, height)
     print(name, "client area", w, height, "scale", scale)
@@ -51,6 +52,13 @@ centered("work", settings, (38, 92, 354, 128), 196, 111, 75)
 centered("pause", settings, (835, 17, 936, 50), 886, 34, 48, lambda v: v > 200)
 right = bounds(settings, (841, 226, 937, 250), lambda v: v < 164)[2]
 assert abs(right - 926) <= 3, ("right alignment", right)
-# Check that the preview contains the actual character, not a blank surface.
-preview = settings.crop((85 * scale, y0 + 180 * scale, 297 * scale, y0 + 329 * scale))
-assert preview.convert("L").getextrema()[0] < 80, "character was not drawn"
+# Both previews must show the intended character. Detect hair and fur
+# independently of native fonts, pose, scale, and panel height.
+for name, image in [("Kotone Nunu", settings), ("Midnight", midnight)]:
+    preview = image.crop((85 * scale, y0 + 180 * scale, 297 * scale, y0 + 329 * scale))
+    colors = preview.getcolors(preview.width * preview.height)
+    gold = sum(n for n, (r, g, b) in colors if r > 200 and g > 150 and r > b + 35 and g > b + 12)
+    dark = sum(n for n, (r, g, b) in colors if max(r, g, b) < 80)
+    print(name, "gold", gold, "dark", dark)
+    foreground, other = (gold, dark) if name == "Kotone Nunu" else (dark, gold)
+    assert foreground > max(other, preview.width * preview.height * .02), (name, "unexpected preview")

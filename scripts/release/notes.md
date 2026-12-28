@@ -1,4 +1,4 @@
-让琴音努努或小猫跟着鼠标跑，也可以导入自己的 3D 模型，为点击、移动和滚轮选择动画。在「编辑互动 → 动态」里可以调整追赶速度、转身和停步时的惯性，还能给辫子和尾巴加上回弹。
+让琴音努努或黑猫 Midnight 追着鼠标跑。你可以在作品库里切换角色，也可以导入自己的 3D 模型，为点击、移动和滚轮选择动画。
 
 ## 先下载应用
 
@@ -16,8 +16,9 @@ Windows 下载单个 EXE，Mac 下载对应芯片的 DMG。每个应用都小于
 应用和作品分开下载。已有作品或带动画的 GLB 模型时，可以直接导入。更新应用会保留作品库，想使用新版动作请另行导入新版作品。
 
 - [琴音努努](https://github.com/{{repository}}/releases/download/{{tag}}/Kotone-Nunu-Cursor.zip)　快速折返时会回头，追急了会向前扑倒。跑动时在角色外按左键或右键出拳，按中键招手。点她摸头，点黄衫抱币。
-- [味噌](https://github.com/{{repository}}/releases/download/{{tag}}/Miso-Cursor.zip)　会跟着鼠标走的小猫。按左键抬爪，按右键歪头。
-- [胡椒](https://github.com/{{repository}}/releases/download/{{tag}}/Pepper-Cursor.zip)　待在屏幕中央的小猫。试试在 2.4 秒内围着它同向转两圈。
+- [黑猫 Midnight](https://github.com/{{repository}}/releases/download/{{tag}}/Midnight-Cursor.zip)　按左右键抬爪，按中键伸出双爪。滚动滚轮翻跟头，轻轻晃动鼠标会眯眼，快速来回晃会转晕。
+
+黑猫的角色与原始动作来自 [Cat Cursor](https://github.com/brocketdesign/cat-cursor)，经授权随本项目分发。
 
 ## 开始使用
 

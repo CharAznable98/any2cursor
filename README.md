@@ -1,78 +1,64 @@
 # Any2Cursor
 
-给 Windows 和 macOS 桌面添一个会跟着鼠标散步、跑步的 3D 小伙伴。你可以让它在屏幕一角陪你，也可以换上自己的模型，决定点击、滚动和绕圈时它会做什么。
+让琴音努努追着鼠标跑。她会在拐弯时回头，跑急了还会向前扑倒。你也可以换成黑猫 Midnight，或带上自己的 3D 角色。
 
-![琴音努努追着鼠标跑，向前扑倒后爬起来，挥手打招呼，最后被摸了摸头](docs/chase.gif)
+[![琴音努努追着指针跑，停下来让你摸头，再挥手打招呼](media/companions.gif)](media/any2cursor.mp4?raw=true)
+
+**[看 26 秒动作演示](media/any2cursor.mp4?raw=true)** · [使用指南](desktop/README.md) · [历史版本](https://github.com/CharAznable98/any2cursor/releases)
 
 ## 下载
 
-**[下载最新正式版](https://github.com/CharAznable98/any2cursor/releases/latest)** · [历史版本](https://github.com/CharAznable98/any2cursor/releases)
+先选一个应用，再下载喜欢的角色。每个应用都小于 5 MB，两个系统共用同一份角色作品包。
 
-每个应用都小于 5 MB。Windows 和 Mac 可以共用同一份作品。已有作品或带动画的 GLB 模型时，只需下载应用。
+- **Windows 10 / 11**　[Intel 或 AMD · x64](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-Windows-x64.exe)　｜　[ARM64](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-Windows-arm64.exe)
+- **macOS 13 及以上**　[Apple 芯片](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-macOS-arm64.dmg)　｜　[Intel](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-macOS-x64.dmg)
+- **角色作品包**　[琴音努努 · Kotone Nunu](https://github.com/CharAznable98/any2cursor/releases/latest/download/Kotone-Nunu-Cursor.zip)　｜　[黑猫 · Midnight](https://github.com/CharAznable98/any2cursor/releases/latest/download/Midnight-Cursor.zip)
 
-| 你的电脑 | 应用 |
-| --- | --- |
-| Windows 10 / 11，Intel 或 AMD 处理器 | [Windows x64 · EXE](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-Windows-x64.exe) |
-| Windows 10 / 11，ARM 处理器 | [Windows ARM64 · EXE](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-Windows-arm64.exe) |
-| macOS 13 及以上，Apple 芯片 | [Apple 芯片 · DMG](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-macOS-arm64.dmg) |
-| macOS 13 及以上，Intel 处理器 | [Intel · DMG](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-macOS-x64.dmg) |
+**Windows** 直接打开下载的 `.exe`。**Mac** 打开 `.dmg`，把 Any2Cursor 拖到「应用程序」，再从那里打开。
 
-- **[琴音努努](https://github.com/CharAznable98/any2cursor/releases/latest/download/Kotone-Nunu-Cursor.zip)**会追着鼠标跑，追急了还会摔跤。
-- **[味噌](https://github.com/CharAznable98/any2cursor/releases/latest/download/Miso-Cursor.zip)**会跟着鼠标走，按左键时会抬爪。
-- **[胡椒](https://github.com/CharAznable98/any2cursor/releases/latest/download/Pepper-Cursor.zip)**喜欢待在固定位置，试试让鼠标围着它转两圈。
+把角色 ZIP **直接拖进窗口，无需解压**。鼠标移到窗口外，角色就会跟上来。再导入一个角色，就能在「作品库」里切换。
 
-Windows 应用没有发布者签名，Mac 应用使用临时签名且未经 Apple 公证。SmartScreen 或 Gatekeeper 可能阻止启动。
+<details>
+<summary>首次打开时遇到系统安全提示？</summary>
 
-## 让角色出现在桌面上
+Windows 应用没有发布者签名，Mac 应用采用临时签名，未经 Apple 公证。请先确认文件来自本仓库的[正式发布页](https://github.com/CharAznable98/any2cursor/releases/latest)。
 
-1. Windows 直接双击下载的 `.exe`。Mac 双击 `.dmg`，把 Any2Cursor 拖到「应用程序」，再从那里打开。
-2. 把作品 ZIP 拖进面板，或点「导入作品」选择文件。作品 ZIP 无需解压。
-3. 点「怎么玩」，选一个动作试播，再把鼠标移到面板外。关掉面板后角色会继续陪你。在 Windows 系统托盘或 Mac 菜单栏可以重新打开面板或退出。
+- 在 Windows 上，SmartScreen 可能会提示「Windows 已保护你的电脑」。确认信任后，点「更多信息」查看「仍要运行」选项。
+- 在 Mac 上，尝试打开一次后，到「系统设置 → 隐私与安全性」，找到 Any2Cursor 的提示。确认信任后，点「仍要打开」。
 
-![控制面板中可预览角色动作，调整移动方式、角色大小、跟随速度和停留距离](docs/desktop.png)
+</details>
 
-## 和琴音努努玩
+## 试试这些动作
 
-**点击会穿过桌面角色，下方窗口也会收到操作。** 建议先在「怎么玩」里试播，或在「编辑互动」的预览区试试。
+![琴音努努会眯眼、抱币、招手和转晕，黑猫会抬爪、扑抓、眯眼和翻倒](media/interactions.webp)
 
-| 鼠标操作 | 琴音努努的反应 |
-| --- | --- |
-| 缓慢移动、加速、突然折返 | 小步走、跑起来、回头再追 |
-| 左键点她的头或身体 | 留在原地让你摸头，鼠标移远后重新跟上 |
-| 左键点胸前的黄色上衣 | 抱起布币 |
-| 左键点角色外 | 出左拳 |
-| 按右键 | 出右拳 |
-| 按一下滚轮（中键） | 挥手打招呼，跑动中也能招手或出拳 |
-| 松开按键，2.4 秒内同向围着她转两圈 | 转晕 |
+**琴音努努**　点她的头，她会眯眼笑。点黄色上衣，她会抱起布币。在她身旁点左键出左拳，按右键出右拳，按下滚轮招手。想把她转晕，松开按键，在 2.4 秒内沿同一方向绕她两圈。
 
-放下鼠标约 6.5 秒，她会偷偷擦布币。这时把指针凑近，她会把布币藏起来。继续让她独处，她还会伸懒腰、打盹。
+**黑猫 Midnight**　按左键或右键抬起对应的爪子，按中键伸出双爪。滚动滚轮会翻跟头，轻轻晃动鼠标会眯起眼睛，快速来回晃会转晕。
 
-快速折返时，留意她的转头和发辫。想改变她追上来的速度和停下时的惯性，可以在「编辑互动 → 动态」中调整。已安装旧版作品时，导入新版琴音努努 ZIP 即可使用新动作。
+**点击会穿过角色，下面的窗口也会收到操作。** 可以先在「怎么玩」里试播，或在「编辑互动」的预览区练习。
 
-调大琴音努努时，她会自动停得远一点，给指针留出位置。可以在「跟随」里调整「最小停距」。
+## 暂停和退出
 
-如果她总追着鼠标跑，让你绕不成圈，可以先把「移动方式」改成「固定」。
+按 **Ctrl + Alt + Shift + A** 暂停或继续。Mac 用 **Control + Option + Shift + A**。
 
-## 工作时让她让一让
+关掉面板后，角色会留在桌面。要重新打开面板或退出应用，点 Windows 系统托盘或 Mac 菜单栏里的 Any2Cursor 图标。
 
-按 **Ctrl + Alt + Shift + A**（Mac 用 **Control + Option + Shift + A**）可随时暂停或继续。暂停时会恢复系统指针。
+## 换成自己的角色
 
-在「日常偏好」里，可以调整打字时淡出、使用菜单时缩小、全屏自动暂停和指定应用暂停。想听她的音效，把默认静音的「音效音量」调高即可。
+点「导入作品」，选择带动画的 `.glb` 模型。在「编辑互动」里选择待机动画，再为移动、点击、滚轮等事件选动作。预览满意后点「应用到桌面」。想把角色分享给朋友，选「导出作品 → 作品 ZIP」。
 
-## 换角色或做自己的作品
+[调整跟随手感](desktop/README.md#调整跟随手感) · [设置点击区域和动作](desktop/README.md#导入自己的模型) · [琴音努努的全部玩法](art/nunu/README.md)
 
-在「作品库」里可以随时切换角色。作品和设置保存在本机，下次打开会恢复上次的选择。
+<details>
+<summary>发版规范</summary>
 
-想用自己的角色，点「导入作品」选择带动画的 `.glb` 文件。在「编辑互动」里选择待机动画，用「快捷绑定」选好走跑、点击和空闲动作。点「添加到当前作品」，预览满意后点「应用到桌面」。想分享给朋友，点「导出作品 → 作品 ZIP」。
+正式版从 `1.0.0` 开始，按 `1.0.1`、`1.0.2` 依次递增。应用版本号和 Git 标签一致，只用三段数字。
 
-[使用指南](desktop/README.md) · [制作作品](docs/03-packages.md) · [自定义互动](docs/06-rules.md) · [调整跟随和骨骼回弹](docs/09-motion.md)
+PR 合入 `main` 后，维护者在 [GitHub Actions](https://github.com/CharAznable98/any2cursor/actions/workflows/release.yml) 启动发布。工作流自动计算版本并创建标签。同一提交重跑时沿用原版本，跳过已公开的版本。历史版本保留，上方下载链接始终指向最新正式版。
 
-## 发版规范
+</details>
 
-- 正式版从 `1.0.0` 开始，之后依次为 `1.0.1`、`1.0.2`。应用版本号和 Git 标签完全一致，只用三段数字。
-- 以合入 `main` 的 PR 为发版单位。合并后，维护者在 [GitHub Actions](https://github.com/CharAznable98/any2cursor/actions/workflows/release.yml) 启动发布，系统按已有版本递增末位，无需手动打标签。
-- 同一提交重跑沿用原版本，发布工作流会跳过已公开的版本。每版单独保留，下载区的链接始终指向最新正式版。
+## 许可与致谢
 
-## 许可
-
-Any2Cursor 软件采用 [EESPL 2.0](LICENSE)。第三方组件和角色素材的权利归各自权利人所有。
+Any2Cursor 软件采用 [EESPL 2.0](LICENSE)。琴音努努的造型参考了毛绒娃娃和ひかく（@Hikaku_illust）的《努努图鉴》。[黑猫 Midnight](examples/midnight/README.md) 的角色与原始动作来自 [Cat Cursor](https://github.com/brocketdesign/cat-cursor)，经授权随本项目分发。角色素材的权利归各自权利人所有。

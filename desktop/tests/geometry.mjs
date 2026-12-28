@@ -1,5 +1,6 @@
 // Differential test against the standalone authoring SDK. No third-party
 // model or JavaScript library is included in the native app or source archive.
+import works from '../../examples/works.json' with {type:'json'};
 import {readFileSync} from 'node:fs';
 import {resolve,basename} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -11,7 +12,7 @@ import {root,run} from '../build/targets.mjs';
 const paths=process.argv.slice(2).map(p=>resolve(p));
 process.chdir(root);
 if(!paths.length){
-  for(const example of ['nunu-desktop','miso','pepper'])paths.push(resolve('../examples',example,'model.glb'));
+  for(const example of Object.values(works))paths.push(resolve('../examples',example,'model.glb'));
 }
 run(process.env.CARGO||'cargo',['build','--locked','--example','poses']);
 const bin=resolve(process.env.CARGO_TARGET_DIR||'target','debug/examples/poses'+(process.platform==='win32'?'.exe':''));

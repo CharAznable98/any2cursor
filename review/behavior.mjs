@@ -362,7 +362,10 @@ export function createPlayer(source,durations,startMs=0) {
         if(cfg?.holdAtMs!==undefined||cfg?.clock==='step'){
           const length=durations.get(overlay.clip);
           let elapsed=Math.max(0,now+length-active.end);
-          if(cfg.clock==='step'&&!overlay.bones&&!(held.size&&elapsed>=cfg.holdAtMs))elapsed+=seconds*1000;
+          if(cfg.clock==='step'&&!overlay.bones){
+            const limit=held.size?(cfg.holdAtMs??length):length;
+            elapsed=Math.min(elapsed+seconds*1000,limit);
+          }
           overlay={...overlay,elapsedMs:Math.min(elapsed,length)};
         }
         enter(overlay);
