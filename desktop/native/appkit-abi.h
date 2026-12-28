@@ -357,6 +357,7 @@ extern void CGContextDrawImage(CGContextRef,NSRect,CGImageRef);
 @end
 @interface NSView (Controls)
 - (void)setNeedsDisplay:(BOOL)flag;
+- (void)setNeedsDisplayInRect:(NSRect)rect;
 - (NSPoint)convertPoint:(NSPoint)p fromView:(NSView *)view;
 - (void)registerForDraggedTypes:(NSArray *)types;
 @end

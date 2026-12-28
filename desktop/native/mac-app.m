@@ -319,7 +319,7 @@ static void fatal(void){
     center=[NSDistributedNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(lock:) name:@"com.apple.screenIsLocked" object:nil];
     [center addObserver:self selector:@selector(unlock:) name:@"com.apple.screenIsUnlocked" object:nil];
-    [NSTimer scheduledTimerWithTimeInterval:1.0/35 target:self selector:@selector(poll:) userInfo:nil repeats:YES];
+    [NSTimer scheduledTimerWithTimeInterval:1.0/60 target:self selector:@selector(poll:) userInfo:nil repeats:YES];
     show();
 }
 - (void)poll:(NSTimer *)sender {
@@ -328,7 +328,7 @@ static void fatal(void){
     if(hidden!=slow){
         slow=hidden;
         [sender invalidate];
-        [NSTimer scheduledTimerWithTimeInterval:slow?0.25:1.0/35 target:self selector:@selector(poll:) userInfo:nil repeats:YES];
+        [NSTimer scheduledTimerWithTimeInterval:slow?0.25:1.0/60 target:self selector:@selector(poll:) userInfo:nil repeats:YES];
     }
     poll_panel();
 }

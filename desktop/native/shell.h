@@ -27,9 +27,10 @@ bool a2c_next(struct Request *out);
 void a2c_reply(const char *result);
 void a2c_drop(const char *paths);
 void a2c_message(const char *message);
-bool a2c_poll(double now,int width,int height,bool visible);
+// Damage is in logical client coordinates. Zero extent means no paint.
+struct Box a2c_poll(double now,int width,int height,bool visible);
 bool a2c_event(uint32_t kind,double x,double y,double arg,double now);
-void a2c_paint(void *context);
+void a2c_paint(void *context,struct Box dirty);
 bool a2c_tick(double now,const char *packet,struct Tick *out);
 void a2c_present(uint32_t side);
 

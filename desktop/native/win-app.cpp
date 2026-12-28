@@ -185,7 +185,7 @@ void stop_actor(void){
     stop_input();
 }
 static void show(){
-    SetTimer(panel,POLL,24,nullptr);
+    SetTimer(panel,POLL,16,nullptr);
     ShowWindow(panel,IsIconic(panel)?SW_RESTORE:SW_SHOW);
     SetForegroundWindow(panel);poll_panel();
 }

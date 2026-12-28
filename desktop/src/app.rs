@@ -163,7 +163,7 @@ pub struct App {
     pending: Option<Pending>,
     job: Option<Receiver<Result<Job>>>,
     preview_queue: Option<crate::preview::Queue>,
-    last_preview: f64,
+    preview_due: f64,
 }
 impl App {
     pub fn new(path: PathBuf, screens: Vec<Screen>, now: f64) -> Self {
@@ -198,7 +198,7 @@ impl App {
             ellipse: true,
             pending: None,
             job: None,
-            last_preview: f64::NEG_INFINITY,
+            preview_due: f64::NEG_INFINITY,
         };
         match loaded {
             Ok(Some(a)) => s.activate(a),
@@ -310,27 +310,31 @@ impl App {
         if let (Some(area), Some(a)) = (area, &self.draft) {
             if self.preview.as_ref().is_none_or(|p| p.area != area) {
                 self.preview = Preview::new(a, self.now, area).ok();
-                self.last_preview = f64::NEG_INFINITY;
+                self.preview_due = f64::NEG_INFINITY;
             }
             if let Some(p) = &mut self.preview {
                 let queue = self.preview_queue.get_or_insert_with(Default::default);
                 self.dirty |= queue.collect(&p.scene, &mut p.picture);
-                let fps = if p.painting {
-                    5.
-                } else if self.page.editor() || p.manual.is_some() {
-                    30.
-                } else {
-                    15.
-                };
-                if self.now - self.last_preview >= 1000. / fps - 1. {
+                if crate::host::frame_due(self.preview_due, self.now) {
+                    use crate::preview::Submission;
+                    let fps = if p.painting {
+                        5
+                    } else if self.page.editor() || p.manual.is_some() {
+                        30
+                    } else {
+                        15
+                    };
                     let view = p.frame(a, self.now, self.prefs.volume, self.page.editor());
-                    if queue.submit(&p.scene, p.pose, view, self.now, &mut p.picture) {
-                        self.last_preview = self.now;
+                    let result = queue.submit(&p.scene, p.pose, view, self.now, &mut p.picture);
+                    if result != Submission::Busy {
+                        // Keep the cadence across late OS timer ticks. Asynchronous
+                        // frames invalidate the panel when collected, not on submission.
+                        self.preview_due = crate::host::next_frame(self.preview_due, self.now, fps);
+                        self.dirty |= result == Submission::Rendered;
                     }
                     if let Some(wav) = p.audio.take() {
                         self.effects.push_back(Effect::sound(wav));
                     }
-                    self.dirty = true;
                 }
             }
         } else {
@@ -844,13 +848,14 @@ impl App {
                 if let Some(p) = &mut self.preview {
                     p.painting = false;
                     p.play(i, self.now);
-                    self.last_preview = f64::NEG_INFINITY;
+                    self.preview_due = f64::NEG_INFINITY;
                 }
             }
             Front => self.turn_preview(None),
             Restart => {
                 if let Some(p) = &mut self.preview {
                     p.restart(self.now);
+                    self.preview_due = f64::NEG_INFINITY;
                 }
             }
             Set(t, v) => self.set(t, v)?,
@@ -1017,7 +1022,7 @@ impl App {
                     p.painting = true;
                     p.manual = None;
                     p.reset_pose();
-                    self.last_preview = f64::NEG_INFINITY;
+                    self.preview_due = f64::NEG_INFINITY;
                 }
                 self.note("在左侧框选范围，单击可移动已有区域。按 Esc 取消。")
             }
@@ -1115,7 +1120,7 @@ impl App {
     pub fn turn_preview(&mut self, delta: Option<f64>) {
         if let Some(p) = &mut self.preview {
             p.turn = delta.map_or(0., |d| (p.turn + d) % std::f64::consts::TAU);
-            self.last_preview = f64::NEG_INFINITY;
+            self.preview_due = f64::NEG_INFINITY;
             self.dirty = true;
         }
     }

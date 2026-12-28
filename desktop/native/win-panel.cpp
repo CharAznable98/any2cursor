@@ -161,10 +161,14 @@ void paint_panel(void){
         auto bitmap=CreateCompatibleBitmap(screen,r.right,r.bottom);
         auto old=SelectObject(dc,bitmap);
         SetBkMode(dc,TRANSPARENT);
-        FillRect(dc,&r,(HBRUSH)(COLOR_WINDOW+1));
+        const RECT d=IsRectEmpty(&ps.rcPaint)?r:ps.rcPaint;
+        IntersectClipRect(dc,d.left,d.top,d.right,d.bottom);
+        FillRect(dc,&d,(HBRUSH)(COLOR_WINDOW+1));
         Paint p={};p.dc=dc;
-        a2c_paint(&p);
-        BitBlt(screen,0,0,r.right,r.bottom,dc,0,0,SRCCOPY);
+        Box dirty={(int)floor(d.left/scale),(int)floor(d.top/scale),
+            (int)ceil((d.right-d.left)/scale),(int)ceil((d.bottom-d.top)/scale)};
+        a2c_paint(&p,dirty);
+        BitBlt(screen,d.left,d.top,d.right-d.left,d.bottom-d.top,dc,d.left,d.top,SRCCOPY);
         SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
         for(auto &sizes:p.fonts)for(auto font:sizes)if(font)DeleteObject(font);
     }
@@ -178,8 +182,11 @@ void poll_panel(void){
         next=fmin(next,fmin(r.right/812.,r.bottom/580.));
         if(next>.05)scale=next;
     }
-    if(a2c_poll(frame_time_ms(),(int)lround(r.right/scale),(int)lround(r.bottom/scale),visible))
-        InvalidateRect(panel,nullptr,FALSE);
+    const Box dirty=a2c_poll(frame_time_ms(),(int)lround(r.right/scale),(int)lround(r.bottom/scale),visible);
+    if(dirty.w>0&&dirty.h>0){
+        RECT area={px(dirty.x),px(dirty.y),px(dirty.x+dirty.w),px(dirty.y+dirty.h)};
+        InvalidateRect(panel,dirty.x||dirty.y?&area:nullptr,FALSE);
+    }
     dispatch();
 }
 bool panel_message(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){

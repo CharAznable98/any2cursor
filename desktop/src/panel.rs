@@ -63,6 +63,7 @@ impl Rect {
         self.y < other.y + other.h && other.y < self.y + self.h
     }
 }
+#[derive(PartialEq)]
 pub struct Element {
     pub kind: u32,
     pub rect: Rect,
@@ -1479,6 +1480,24 @@ impl Panel {
             _ => (),
         }
         self.end(y)
+    }
+    /// Picture pixels are owned by the preview worker. If every drawing
+    /// command is unchanged we can repaint just that rectangle, including
+    /// its background and front-facing button. Any label, hover or layout
+    /// change invalidates the full client area.
+    pub fn repaint(&mut self, app: &App, force_full: bool) -> Rect {
+        let previous = if !force_full && self.picture.is_some() {
+            std::mem::take(&mut self.items)
+        } else {
+            Vec::new()
+        };
+        self.layout(app);
+        if let Some(pic) = self.picture {
+            if previous == self.items {
+                return pic;
+            }
+        }
+        rect(0, 0, self.width, self.height)
     }
     pub fn layout(&mut self, app: &App) {
         if self.revision != app.revision {

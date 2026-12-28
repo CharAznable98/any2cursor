@@ -315,6 +315,15 @@ fn welcome_and_preview_use_only_the_current_work() {
     assert!(image.pixels.chunks_exact(4).any(|px| px[3] > 0));
     ui.layout(&app);
     let rect = ui.picture.unwrap();
+    // Only unchanged drawing commands may reuse the surrounding UI.
+    assert_eq!(ui.repaint(&app, false), rect);
+    assert_eq!(ui.repaint(&app, true).w, ui.width);
+    let original = app.status.clone();
+    app.status = "检查文字变更".into();
+    assert_eq!(ui.repaint(&app, false).w, ui.width);
+    app.status = original;
+    assert_eq!(ui.repaint(&app, false).h, ui.height);
+    assert_eq!(ui.repaint(&app, false), rect);
     let pt = DVec2::new(rect.x as f64 + 50., rect.y as f64 + 50.);
     ui.event(&mut app, 1, pt, 0.);
     ui.event(&mut app, 0, pt + DVec2::X * 100., 0.);

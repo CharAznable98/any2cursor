@@ -142,6 +142,13 @@ impl Background {
         Some(Self { input, output })
     }
 }
+#[derive(PartialEq)]
+pub(crate) enum Submission {
+    Queued,
+    Rendered,
+    Busy,
+}
+
 pub(crate) struct Queue {
     worker: Option<Background>,
     fallback: Option<Box<Painter>>,
@@ -166,7 +173,7 @@ impl Queue {
         view: View,
         time: f64,
         picture: &mut Picture,
-    ) -> bool {
+    ) -> Submission {
         let request = Request {
             scene: scene.clone(),
             pose,
@@ -176,10 +183,10 @@ impl Queue {
         };
         let request = if let Some(worker) = &self.worker {
             match worker.input.try_send(request) {
-                Ok(()) => return true,
+                Ok(()) => return Submission::Queued,
                 Err(mpsc::TrySendError::Full(old)) => {
                     self.spare = old.spare;
-                    return false;
+                    return Submission::Busy;
                 }
                 Err(mpsc::TrySendError::Disconnected(old)) => {
                     self.worker = None;
@@ -195,7 +202,7 @@ impl Queue {
             .get_or_insert_with(Default::default)
             .render(request);
         self.spare = std::mem::replace(picture, output.picture).pixels;
-        true
+        Submission::Rendered
     }
     pub fn collect(&mut self, scene: &Arc<Scene>, picture: &mut Picture) -> bool {
         let Some(worker) = &self.worker else {

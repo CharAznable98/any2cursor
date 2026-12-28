@@ -278,10 +278,41 @@ impl Runtime {
     }
 }
 
+// Keep timer rounding consistent for the panel and transparent overlay.
+pub(crate) fn frame_due(due: f64, now: f64) -> bool {
+    now >= due - 1.4
+}
+
 pub fn next_frame(due: f64, now: f64, fps: u8) -> f64 {
     let period = 1000. / f64::from(fps);
     (if now - due >= period { now } else { due }) + period
 }
+#[test]
+fn preview_deadlines_follow_the_animation_not_the_poll_rate() {
+    for fps in [5, 15, 30] {
+        for step in [16., 24., 1000. / 35., 1000. / 60.] {
+            let mut due = f64::NEG_INFINITY;
+            let mut frames = 0;
+            for i in 0..625 {
+                let now = (f64::from(i) * step).round();
+                if now >= 10000. {
+                    break;
+                }
+                if frame_due(due, now) {
+                    frames += 1;
+                    due = next_frame(due, now, fps);
+                }
+            }
+            assert_eq!(frames, 10 * i32::from(fps), "{fps} fps, {step} ms timer");
+            let resumed = next_frame(due, 65000., fps);
+            assert!(
+                !frame_due(resumed, 65001.),
+                "no catch-up burst after hiding"
+            );
+        }
+    }
+}
+
 pub struct Frame {
     pub pose: Pose,
     pub bounds: Bounds,
@@ -404,7 +435,7 @@ impl Stage {
         }
         // Preserve the phase of the display clock across early timer wakes.
         // One-shot reactions can draw immediately between scheduled frames.
-        let scheduled = now >= self.due - 1.4;
+        let scheduled = frame_due(self.due, now);
         let draw = !self.covered && (scheduled || change);
         if draw {
             if scheduled {

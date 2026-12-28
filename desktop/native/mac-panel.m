@@ -102,10 +102,11 @@ static Board *board;
 - (BOOL)acceptsFirstResponder{return YES;}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event{(void)event;return YES;}
 - (void)drawRect:(NSRect)dirty{
-    (void)dirty;
     CGContextRef cg=[[NSGraphicsContext currentContext] CGContext];
     CGContextSaveGState(cg);CGContextScaleCTM(cg,scale,scale);
-    a2c_paint(NULL);CGContextRestoreGState(cg);
+    a2c_paint(NULL,(struct Box){(int)floor(dirty.origin.x/scale),(int)floor(dirty.origin.y/scale),
+        (int)ceil(dirty.size.width/scale),(int)ceil(dirty.size.height/scale)});
+    CGContextRestoreGState(cg);
 }
 - (void)mouse:(NSEvent *)event kind:(unsigned)kind{
     NSPoint p=[self convertPoint:[event locationInWindow] fromView:nil];
@@ -159,8 +160,12 @@ void poll_panel(void){
     NSSize size=[board bounds].size;
     scale=fmin(1,fmin(size.width/812.,size.height/580.));
     if(scale<0.1)return;
-    if(a2c_poll(panel_time(),(int)round(size.width/scale),(int)round(size.height/scale),
-            [panel isVisible]&&![panel isMiniaturized]))[board setNeedsDisplay:YES];
+    struct Box r=a2c_poll(panel_time(),(int)round(size.width/scale),(int)round(size.height/scale),
+            [panel isVisible]&&![panel isMiniaturized]);
+    if(r.w>0&&r.h>0){
+        if(!r.x&&!r.y)[board setNeedsDisplay:YES];
+        else [board setNeedsDisplayInRect:NSMakeRect(r.x*scale,r.y*scale,r.w*scale,r.h*scale)];
+    }
     dispatch();
 }
 
