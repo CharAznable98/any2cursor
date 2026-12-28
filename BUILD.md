@@ -114,6 +114,7 @@ node scripts/release/build.mjs 1.0.0
 - 在 `desktop/` 执行 `npm test`。这会运行 Rust 测试、C 平台接口模拟和打包检查。也可以执行 `cargo fmt --all --check` 和 `cargo clippy --all-targets --locked -- -D warnings`。对含平台桥接的构建，在 `cargo clippy` 上指定 `--lib --features native --target` 及表中的完整目标名。
 - 完整仓库的 `review/` 提供独立作者工具。安装该目录的 npm 依赖后，执行 `npm test --prefix review` 和 `npm run integration --prefix desktop`。后者以相同的作品和鼠标样本驱动两套实现，逐帧核对事件、位移、转向、步态和动作时间。
 - Windows 可在 `desktop/` 运行 `zig cc -O2 tests/windows-cursor.c -luser32 -lgdi32 -o out/cursor-test.exe`，再运行 `.\out\cursor-test.exe`。它仅创建私有光标，不改系统方案。
+- 在完整仓库中，可在 GitHub Actions 的 Release Any2Cursor 工作流选中验证选项，或执行 `gh workflow run release.yml --ref <分支> -f verify_only=true`。验证模式只构建和检查，不创建标签或 Release。任务使用 GitHub 托管的 macOS 和 Windows 环境启动本次构建，窗口截图保存到 `Panel-*` 产物，保留 7 天。
 - 运行目标系统验收前请阅读[检查清单](docs/04-validation.md)，关注透明窗口、跨屏、光标恢复和暂停行为。
 
 以下 Rust 工具可以直接读取外部作品，无需运行桌面程序。在 `desktop/` 中将路径换成要检查的作品。`profile` 测 300 帧的运行逻辑与软件光栅耗时，结果不包含窗口合成、GPU 或真实输入延迟。`replay` 接受每行一条的 JSON，输出时间、动作、位置和状态。在作品和尺寸后可依次指定图像边长、音量和帧率，例如 `96 0 0 120`。用环境变量 `A2C_TRACK_NODES=Head,Foot.L,Foot.R` 可记录绘制帧的节点位置及运动状态。可选的像素和音频输出格式见 [replay.rs](desktop/examples/replay.rs)。

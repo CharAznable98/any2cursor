@@ -8,6 +8,8 @@ enum { POLL=1, LAYOUT=2 };
 extern HWND actor;
 char *utf8(const wchar_t *w);
 wchar_t *wide(const char *s);
+bool open_graphics(ULONG_PTR *token);
+void close_graphics(ULONG_PTR token);
 void paint_panel(void);
 void poll_panel(void);
 bool panel_message(HWND window,UINT msg,WPARAM wp,LPARAM lp);

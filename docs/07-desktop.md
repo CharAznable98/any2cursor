@@ -27,7 +27,7 @@ flowchart LR
 | 功能 | Windows 10 / 11 | macOS 13 及以上 |
 | --- | --- | --- |
 | 启动和窗口 | [Win32](../desktop/native/win-app.cpp)，每屏 DPI 感知，系统托盘 | [AppKit](../desktop/native/mac-app.m)，菜单栏，非激活 NSPanel |
-| 控制面板 | [GDI、系统菜单和文件选择器](../desktop/native/win-panel.cpp) | [NSView、系统菜单和文件选择器](../desktop/native/mac-panel.m) |
+| 控制面板 | [GDI、GDI+、系统菜单和文件选择器](../desktop/native/win-panel.cpp) | [NSView、系统菜单和文件选择器](../desktop/native/mac-panel.m) |
 | 桌面角色 | [Direct3D 11 和 DirectComposition](../desktop/native/win-gpu.cpp) | [Metal 和 CAMetalLayer](../desktop/native/mac-gpu.m) |
 | 鼠标 | [同一 EXE 的独立进程](../desktop/native/windows.c)订阅 Raw Input，在主进程失去响应时恢复光标 | [NSEvent 监听器](../desktop/native/macos.m)观察本进程和外部鼠标事件，原样返回本地事件 |
 | 数据坐标 | 虚拟桌面的物理像素，先选屏再减原点和除以屏幕倍率 | 全局逻辑点，统一转换成以主屏左上角为原点、向下为正的坐标 |
@@ -43,6 +43,12 @@ flowchart LR
 6. [原生绘制](../desktop/src/gpu.rs)共享相机、纹理、蒙皮矩阵与 [材质光照](../desktop/native/studio.inc)。静态网格与纹理按作品缓存，切换作品时失效。形态混合更新对应顶点。透明表面使用预乘 Alpha，GPU 直接合成窗口。设备不可用时改用 [Rust 软件光栅](../desktop/src/render.rs)。软件路径和 GPU 对抗锯齿、采样与透明混合的处理可能有细小差异。
 
 [跟随求解器](../desktop/src/motion.rs)提供径向停靠和沿轨迹转向。作品可以在清单中启用[骨骼回弹与姿态控制](09-motion.md)。[骨骼配置](../desktop/src/rig.rs)导入时解析唯一节点名并检查作用范围。不同播放器只共享只读配置，速度与动画混合历史各自独立。姿态修正发生在分层混合之后，计算世界矩阵和蒙皮之前。
+
+## 缩小后的纹理和边缘
+
+[纹理加载器](../desktop/src/texture.rs)分别读取 glTF 的放大、缩小和寻址方式。使用多级纹理的贴图在载入时按面积逐级缩小，非二次幂的最后一行和最后一列也参与计算。重复引用同一图像的材质共用这组数据。作品明确指定最近邻或单层过滤时，按原设置采样。
+
+预览和桌面软件回退用投影后三角形的 UV 梯度选择纹理层。Direct3D 11 和 Metal 上传同一组纹理层，交由图形设备逐像素选择。缩小时先过滤颜色和法线贴图，避免细小绒毛在相邻帧间明暗突变。对小尺寸、不透明的三角网格，软件路径每像素检测四个位置的覆盖，落在同一三角形的采样点共用一次着色。带透明度的混合和裁切保留原绘制顺序。
 
 ## 编辑与预览
 

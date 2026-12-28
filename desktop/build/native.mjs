@@ -61,8 +61,8 @@ for(const target of list){
     run(zig,[...windows,'-fno-exceptions','-fno-rtti','-nostdlib++','-I',dir,
       'native/shell.c','native/windows.c','native/win-app.cpp','native/win-panel.cpp','native/win-gpu.cpp',
       'native/win-input.cpp','native/win-files.cpp',resources(dir),lib,
-      '-luser32','-lgdi32','-lole32','-luuid','-ldcomp','-ld3d11','-ld3dcompiler_47','-ldxgi',
-      '-lshell32','-lshcore','-lcomdlg32','-lwtsapi32','-lwinmm','-lbcrypt','-lmsimg32',
+      '-luser32','-lgdi32','-lgdiplus','-lole32','-luuid','-ldcomp','-ld3d11','-ld3dcompiler_47','-ldxgi',
+      '-lshell32','-lshcore','-lcomdlg32','-lwtsapi32','-lwinmm','-lbcrypt',
       '-lkernel32','-lntdll','-luserenv','-lws2_32','-ldbghelp','-lapi-ms-win-core-synch-l1-2-0','-lunwind',
       '-Wl,--subsystem,windows','-o',output]);
   }

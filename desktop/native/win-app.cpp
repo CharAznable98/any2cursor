@@ -267,7 +267,10 @@ static LRESULT CALLBACK panel_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             return 0;
         case WM_GETMINMAXINFO:{
             auto *m=reinterpret_cast<MINMAXINFO*>(lp);
-            m->ptMinTrackSize={dip(hwnd,820),dip(hwnd,644)};return 0;
+            // Use the same minimum client area as AppKit at each display DPI.
+            RECT frame={0,0,dip(hwnd,812),dip(hwnd,580)};
+            AdjustWindowRectExForDpi(&frame,WS_OVERLAPPEDWINDOW,FALSE,0,GetDpiForWindow(hwnd));
+            m->ptMinTrackSize={frame.right-frame.left,frame.bottom-frame.top};return 0;
         }
         case WM_SIZE:
             if(wp!=SIZE_MINIMIZED)if(panel)poll_panel();
@@ -352,10 +355,13 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR args,int){
         return 0;
     }
     if(FAILED(OleInitialize(nullptr)))return 1;
+    ULONG_PTR graphics;
+    if(!open_graphics(&graphics)){OleUninitialize();return 1;}
     module=instance;
     if(!create())fault();
     MSG msg;
     while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    close_graphics(graphics);
     OleUninitialize();
     if(mutex)CloseHandle(mutex);
     return 0;
