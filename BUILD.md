@@ -72,7 +72,7 @@ node dist/engine/example.mjs
 - `npm run fixtures` 按 `examples/works.json` 打包两份示例，写入 `dist/samples/`。重建琴音努努请看 `art/nunu/BUILD.md`。
 - `npm run schema` 会更新 `spec/manifest.schema.json`。两份示例清单都可以作为自定义规则的参考。
 
-桌面版作品包需要在完整仓库的 `desktop/` 目录单独生成。
+在完整仓库的 `desktop/` 目录单独生成作品包。打包命令会校验并原样写入 `model.glb` 和 `manifest.json`，不收集目录内的其他文件。
 
 ```sh
 npm run work -- pack ../examples/nunu-desktop release/works/Kotone-Nunu-Cursor.zip

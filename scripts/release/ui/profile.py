@@ -9,7 +9,8 @@ from pathlib import Path
 
 if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted":
     sys.exit("Requires a fresh GitHub-hosted runner")
-catalog = json.loads((Path(__file__).resolve().parents[3] / "examples/works.json").read_text(encoding="utf8"))
+examples = Path(__file__).resolve().parents[3] / "examples"
+catalog = json.loads((examples / "works.json").read_text(encoding="utf8"))
 keys = {name: str(uuid.uuid5(uuid.NAMESPACE_URL, "any2cursor:sample/" + name)) for name in catalog.values()}
 active = keys[sys.argv[1]]
 root = Path(os.environ["APPDATA"]) if sys.platform == "win32" else Path.home() / "Library/Application Support"
@@ -32,6 +33,9 @@ else:
         entry = dict(key=keys[name], title=work["title"], mode=work["position"]["mode"],
                      bindings=len(work["events"]), rules=len(work["rules"]))
         for field, data, ext in [("model", model, "glb"), ("manifest", manifest, "json")]:
+            source = examples / name / f"{field}.{ext}"
+            if data != source.read_bytes():
+                sys.exit(f"{filename} does not preserve {source.name}")
             entry[field] = hashlib.sha256(data).hexdigest()
             path = works / (field + "s") / (entry[field] + "." + ext)
             path.parent.mkdir(parents=True, exist_ok=True)
