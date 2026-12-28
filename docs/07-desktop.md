@@ -29,7 +29,7 @@ flowchart LR
 | 启动和窗口 | [Win32](../desktop/native/win-app.cpp)，每屏 DPI 感知，系统托盘 | [AppKit](../desktop/native/mac-app.m)，菜单栏，非激活 NSPanel |
 | 控制面板 | [GDI、系统菜单和文件选择器](../desktop/native/win-panel.cpp) | [NSView、系统菜单和文件选择器](../desktop/native/mac-panel.m) |
 | 桌面角色 | [Direct3D 11 和 DirectComposition](../desktop/native/win-gpu.cpp) | [Metal 和 CAMetalLayer](../desktop/native/mac-gpu.m) |
-| 鼠标 | [独立输入助手](../desktop/native/windows.c)订阅 Raw Input，具备光标恢复看门狗 | [NSEvent 监听器](../desktop/native/macos.m)观察本进程和外部鼠标事件，原样返回本地事件 |
+| 鼠标 | [同一 EXE 的独立进程](../desktop/native/windows.c)订阅 Raw Input，在主进程失去响应时恢复光标 | [NSEvent 监听器](../desktop/native/macos.m)观察本进程和外部鼠标事件，原样返回本地事件 |
 | 数据坐标 | 虚拟桌面的物理像素，先选屏再减原点和除以屏幕倍率 | 全局逻辑点，统一转换成以主屏左上角为原点、向下为正的坐标 |
 | 快捷键与登录 | RegisterHotKey 和当前用户启动目录 | Carbon RegisterEventHotKey 和 SMAppService |
 
@@ -59,6 +59,6 @@ flowchart LR
 
 ## 光标和安全边界
 
-默认使用系统指针。只有用户主动选内置样式或「跟随作品」才尝试改变它。Windows 助手暂存系统光标、核对热点，断管、退出或五秒无心跳时尝试恢复。Mac 在能够确认系统光标隐藏时才显示独立的样式窗口。若系统重新显示指针，立即撤去样式窗口。受保护桌面、自绘光标、独占全屏和权限限制可能导致回退。作品不能强制全局替换。
+默认使用系统指针。只有用户主动选内置样式或「跟随作品」才尝试改变它。Windows 鼠标进程暂存系统光标、核对热点，断管、退出或五秒无心跳时尝试恢复。Mac 在能够确认系统光标隐藏时才显示独立的样式窗口。若系统重新显示指针，立即撤去样式窗口。受保护桌面、自绘光标、独占全屏和权限限制可能导致回退。作品不能强制全局替换。
 
 导入检查文件尺寸、资源预算、结构和引用。脚本条件由 [受限解析器](../desktop/src/expression.rs)直接求值，不提供文件、网络或系统 API。后台导入和预览线程仍共享应用进程，请仅使用可信来源的作品。系统窗口、GPU 和权限的验收范围见[检查清单](04-validation.md)。

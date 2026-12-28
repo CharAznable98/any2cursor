@@ -3,7 +3,7 @@ import {join,dirname,resolve} from 'node:path';
 import {run,targets,nativeFile,root} from './targets.mjs';
 import {buildVersion} from './version.mjs';
 import {icons} from './icons.mjs';
-import {resourceTable} from './integrity.mjs';
+import {notices} from './notices.mjs';
 import {shaders} from './shaders.mjs';
 import {appleStubs} from './apple.mjs';
 
@@ -12,11 +12,16 @@ const list=targets();
 const zig=process.env.ZIG||'zig';
 const version=buildVersion(JSON.parse(readFileSync('package.json')));
 icons();
+await notices();
 function resources(dir){
   const numbers=version.replaceAll('.',',')+',0';
   const rc=join(dir,'application.rc');
+  const licenses=join(dir,'licenses.txt');
+  writeFileSync(licenses,Buffer.concat([readFileSync('../LICENSE'),Buffer.from('\n\n'),
+    readFileSync('out/app/THIRD-PARTY-NOTICES.txt'),Buffer.from([0])]));
   writeFileSync(rc,[
     '1 ICON "'+resolve('out/icon.ico').replaceAll('\\','/')+'"',
+    '101 RCDATA "'+resolve(licenses).replaceAll('\\','/')+'"',
     '1 VERSIONINFO','FILEVERSION '+numbers,'PRODUCTVERSION '+numbers,
     'FILEOS 0x40004','FILETYPE 1','BEGIN','BLOCK "StringFileInfo"','BEGIN','BLOCK "040904b0"','BEGIN',
     ...Object.entries({FileDescription:'Any2Cursor',ProductName:'Any2Cursor',
@@ -53,10 +58,8 @@ for(const target of list){
     }
   }else{
     const windows=['cc',...flags,'-target',cpu+'-windows-gnu','-s'];
-    run(zig,[...windows,'native/windows.c','-luser32','-lgdi32','-o',join(dir,'A2CMouse.exe')]);
-    resourceTable(dir);
     run(zig,[...windows,'-fno-exceptions','-fno-rtti','-nostdlib++','-I',dir,
-      'native/shell.c','native/win-app.cpp','native/win-panel.cpp','native/win-gpu.cpp',
+      'native/shell.c','native/windows.c','native/win-app.cpp','native/win-panel.cpp','native/win-gpu.cpp',
       'native/win-input.cpp','native/win-files.cpp',resources(dir),lib,
       '-luser32','-lgdi32','-lole32','-luuid','-ldcomp','-ld3d11','-ld3dcompiler_47','-ldxgi',
       '-lshell32','-lshcore','-lcomdlg32','-lwtsapi32','-lwinmm','-lbcrypt','-lmsimg32',

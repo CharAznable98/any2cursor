@@ -1,8 +1,6 @@
 // Exercise cursor creation and inspection without changing any system slot.
 // Use the same Win32 and GDI calls as the production helper.
-#define main a2c_mouse_main
 #include "../native/windows.c"
-#undef main
 
 int main(void) {
     static const char designs[] = {'A','X'};

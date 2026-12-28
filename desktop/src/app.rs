@@ -64,7 +64,6 @@ pub enum Action {
     Pause,
     Restore,
     Quit,
-    Hide,
     Login,
     Switch(String),
     Remove(String),
@@ -145,7 +144,6 @@ pub struct App {
     pub screens: Vec<Screen>,
     pub context: u8,
     pub login: i32,
-    pub can_hide: bool,
     pub input: String,
     pub pointer: String,
     pub hotkey: bool,
@@ -181,7 +179,6 @@ impl App {
             screens,
             context: 0,
             login: 0,
-            can_hide: true,
             input: String::new(),
             pointer: String::new(),
             hotkey: true,
@@ -368,9 +365,9 @@ impl App {
                 if page == Page::Events {
                     self.note("已选择第一段动画作为待机。可以为鼠标事件选择动作。");
                 } else if self.prefs.paused {
-                    self.note("作品已载入，点「继续显示」即可使用。")
+                    self.note("作品已载入，当前已暂停。")
                 } else {
-                    self.note("已应用到桌面。把鼠标移出面板，试试和角色互动。")
+                    self.note("已应用到桌面。")
                 }
             }
             Job::Export(file) => self.note(format!("已导出到 {}", file.display())),
@@ -666,7 +663,7 @@ impl App {
     }
     fn perform(&mut self, action: Action, confirmed: bool) -> Result<()> {
         self.dirty = true;
-        if self.busy() && !matches!(action, Pause | Restore | Hide | Quit | Play(_) | Restart) {
+        if self.busy() && !matches!(action, Pause | Restore | Quit | Play(_) | Restart) {
             return Err("正在处理文件，请稍候。".into());
         }
         if !confirmed
@@ -761,11 +758,7 @@ impl App {
                     "已继续显示。"
                 });
             }
-            Quit => self.effects.push_back(Effect {
-                a: 1,
-                ..Effect::new(8)
-            }),
-            Hide => self.effects.push_back(Effect::new(8)),
+            Quit => self.effects.push_back(Effect::new(8)),
             Login => self.effects.push_back(Effect {
                 a: (self.login == 0) as i32,
                 ..Effect::new(9)

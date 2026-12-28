@@ -228,11 +228,7 @@ static void place_panel(double width,double height){
     }
     [panel setContentSize:NSMakeSize(width,height)];[panel center];
 }
-void window_action(const char *action){
-    if(!strcmp(action,"quit"))[app terminate:nil];
-    if(!strcmp(action,"show"))show();
-    if(!strcmp(action,"hide"))[panel orderOut:nil];
-}
+void quit_app(void){[app terminate:nil];}
 void menu_state(bool loaded,bool paused,bool styled){
     [editItem setEnabled:loaded];[pauseItem setEnabled:loaded];
     [pauseItem setTitle:paused?@"继续显示角色":@"暂停桌面角色"];
@@ -312,7 +308,7 @@ static void fatal(void){
     [actor setContentView:actorView];
     init_panel();
     NSString *works=[base stringByAppendingPathComponent:@"works"];
-    if(!start_core([works fileSystemRepresentation],tray!=nil,panel_time())){
+    if(!start_core([works fileSystemRepresentation],panel_time())){
         fatal();return;
     }
     NSNotificationCenter *center=[[NSWorkspace sharedWorkspace] notificationCenter];

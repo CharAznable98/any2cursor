@@ -242,6 +242,30 @@ fn welcome_and_preview_use_only_the_current_work() {
         1
     );
     assert!(ui.picture.is_none());
+    for (width, height) in [(812, 580), (965, 695), (968, 704), (1220, 900)] {
+        ui.width = width;
+        ui.height = height;
+        ui.layout(&app);
+        let text: Vec<_> = ui.items.iter().filter(|i| i.kind == 1).collect();
+        assert_eq!(text.len(), 3);
+        assert_eq!(text[0].text, "导入你的第一个作品");
+        assert!(text[1].text.starts_with("已有作品包"));
+        assert_eq!(text[2].text, "导入作品");
+        for item in text {
+            assert_eq!(item.style & 3, 1, "{}", item.text);
+            assert!((2 * item.rect.x + item.rect.w - width).abs() <= 1);
+            assert!(item.rect.y > 0 && item.rect.y + item.rect.h < height - 56);
+        }
+    }
+    app.effects.clear();
+    ui.event(&mut app, 9, DVec2::ZERO, 1.);
+    ui.event(&mut app, 9, DVec2::ZERO, 3.);
+    assert_eq!(
+        app.effects.pop_back().unwrap().op,
+        2,
+        "one keyboard import action"
+    );
+    app.reply(None);
     for tamper in [true, false] {
         let mut bytes = data.clone();
         if tamper {
@@ -257,6 +281,9 @@ fn welcome_and_preview_use_only_the_current_work() {
         }
         if tamper {
             assert!(app.error && app.stage.is_none() && app.lib.index.entries.is_empty());
+            ui.layout(&app);
+            assert!(ui.items.iter().any(|item| item.text == app.status));
+            assert!(ui.items.iter().any(|item| item.text == "导入作品"));
         }
     }
     assert_eq!(app.page, Page::Home, "{}", app.status);

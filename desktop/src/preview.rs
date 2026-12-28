@@ -39,6 +39,34 @@ pub struct Picture {
     pub height: u32,
     pub pixels: Vec<u8>,
 }
+// One small, shared 2x illustration. Labels stay native and scale with the display.
+#[cfg(any(test, all(feature = "native", any(windows, target_os = "macos"))))]
+pub(crate) fn import_art() -> &'static Picture {
+    use std::{io::Cursor, sync::OnceLock};
+    static ART: OnceLock<Picture> = OnceLock::new();
+    ART.get_or_init(|| {
+        let bytes = include_bytes!("../assets/import.png");
+        let mut reader = png::Decoder::new(Cursor::new(bytes))
+            .read_info()
+            .expect("import.png");
+        let mut pixels = vec![0; reader.output_buffer_size().expect("import.png size")];
+        let image = reader.next_frame(&mut pixels).expect("import.png pixels");
+        assert_eq!(image.color_type, png::ColorType::Rgba);
+        Picture {
+            width: image.width,
+            height: image.height,
+            pixels,
+        }
+    })
+}
+
+#[test]
+fn import_art_is_retina_rgba() {
+    let picture = import_art();
+    assert_eq!((picture.width, picture.height), (416, 288));
+    assert_eq!(picture.pixels.len(), 416 * 288 * 4);
+}
+
 struct Request {
     scene: Arc<Scene>,
     pose: Pose,

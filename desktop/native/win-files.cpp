@@ -1,6 +1,5 @@
 #define UNICODE
 #include "win-view.h"
-#include <bcrypt.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <commdlg.h>
@@ -12,7 +11,7 @@ wchar_t dataRoot[PATH_CAPACITY];
 wchar_t works[PATH_CAPACITY];
 bool inDialog;
 
-bool join_path(wchar_t *result,const wchar_t *dir,const wchar_t *leaf){
+static bool join_path(wchar_t *result,const wchar_t *dir,const wchar_t *leaf){
     int n=swprintf(result,PATH_CAPACITY,L"%ls\\%ls",dir,leaf);
     return n>0&&n<PATH_CAPACITY;
 }
@@ -32,9 +31,9 @@ bool init_data(void){
 // Use the standard per-user Startup folder. Leave an existing shortcut
 // untouched if it points somewhere else (e.g. another installation).
 enum LoginState login_item(int change){
-    wchar_t startup[MAX_PATH],link[PATH_CAPACITY],app[PATH_CAPACITY];
+    wchar_t startup[MAX_PATH],link[PATH_CAPACITY];
     if(FAILED(SHGetFolderPathW(nullptr,CSIDL_STARTUP,nullptr,0,startup))||
-       !join_path(link,startup,L"Any2Cursor.lnk")||!join_path(app,folder,L"Any2Cursor.exe"))return LOGIN_BLOCKED;
+       !join_path(link,startup,L"Any2Cursor.lnk"))return LOGIN_BLOCKED;
     DWORD attr=GetFileAttributesW(link);
     bool exists=attr!=INVALID_FILE_ATTRIBUTES;
     if(!exists&&GetLastError()!=ERROR_FILE_NOT_FOUND)return LOGIN_BLOCKED;
@@ -49,8 +48,8 @@ enum LoginState login_item(int change){
         if(exists){
             wchar_t path[PATH_CAPACITY]={};
             if(SUCCEEDED(file->Load(link,STGM_READ))&&SUCCEEDED(item->GetPath(path,PATH_CAPACITY,nullptr,SLGP_RAWPATH))&&
-               !lstrcmpiW(app,path))result=LOGIN_ON;
-        }else if(change==1&&SUCCEEDED(item->SetPath(app))&&SUCCEEDED(item->SetWorkingDirectory(folder))&&
+               !lstrcmpiW(executable,path))result=LOGIN_ON;
+        }else if(change==1&&SUCCEEDED(item->SetPath(executable))&&SUCCEEDED(item->SetWorkingDirectory(folder))&&
                  SUCCEEDED(file->Save(link,TRUE)))result=LOGIN_ON;
         file->Release();
     }
@@ -58,40 +57,6 @@ enum LoginState login_item(int change){
     if(change==0&&result==LOGIN_ON)return DeleteFileW(link)?LOGIN_OFF:LOGIN_BLOCKED;
     return result;
 }
-static Result read_file(const wchar_t *path,unsigned char **bytes,size_t *size,size_t limit){
-    HANDLE fd=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
-        FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
-    if(fd==INVALID_HANDLE_VALUE)return GetLastError()==ERROR_FILE_NOT_FOUND?MISSING:FAILURE;
-    LARGE_INTEGER n;
-    DWORD read=0;
-    bool ok=GetFileType(fd)==FILE_TYPE_DISK&&GetFileSizeEx(fd,&n)&&n.QuadPart>0&&(size_t)n.QuadPart<=limit;
-    if(ok){
-        *size=(size_t)n.QuadPart;
-        *bytes=(unsigned char*)malloc(*size);
-        ok=*bytes&&ReadFile(fd,*bytes,(DWORD)*size,&read,nullptr)&&read==*size;
-    }
-    CloseHandle(fd);
-    return ok?OK:FAILURE;
-}
-// Reject a helper from another build before enabling global input.
-bool verify_resources(const wchar_t *base){
-    struct Resource { const wchar_t *name; size_t length; unsigned char hash[32]; };
-    static const Resource files[]={
-        #include "resources.inc"
-    };
-    for(const auto &file:files){
-        wchar_t path[PATH_CAPACITY];
-        unsigned char hash[32],*data=nullptr;
-        size_t size=0;
-        bool ok=join_path(path,base,file.name)&&read_file(path,&data,&size,file.length)==OK&&
-            size==file.length&&BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,data,(ULONG)size,hash,sizeof hash)==0&&
-            !memcmp(hash,file.hash,sizeof hash);
-        free(data);
-        if(!ok)return false;
-    }
-    return true;
-}
-
 char *utf8(const wchar_t *w){
     if(!w)return nullptr;
     int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,w,-1,nullptr,0,nullptr,nullptr);
@@ -177,7 +142,7 @@ static LRESULT CALLBACK prompt_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     }
     return DefWindowProcW(w,msg,wp,lp);
 }
-static wchar_t *prompt(const wchar_t *title,const wchar_t *initial,bool multi){
+static wchar_t *prompt(const wchar_t *title,const wchar_t *initial,bool multi,bool readOnly=false){
     WNDCLASSW wc={};wc.lpszClassName=L"Any2Cursor.TextEntry";wc.hInstance=GetModuleHandleW(nullptr);
     wc.lpfnWndProc=prompt_proc;wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
     wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);RegisterClassW(&wc);
@@ -205,6 +170,7 @@ static wchar_t *prompt(const wchar_t *title,const wchar_t *initial,bool multi){
     HFONT font=CreateFontW(-dip(15),0,0,0,400,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,panel_font());
     SendMessageW(input,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(ok,WM_SETFONT,(WPARAM)font,TRUE);SendMessageW(cancel,WM_SETFONT,(WPARAM)font,TRUE);
     SendMessageW(input,EM_SETLIMITTEXT,131072,0);SetWindowTextW(input,crlf);free(crlf);
+    if(readOnly){SendMessageW(input,EM_SETREADONLY,TRUE,0);ShowWindow(cancel,SW_HIDE);}
     EnableWindow(panel,FALSE);ShowWindow(box,SW_SHOW);SetFocus(input);
     if(!multi)SendMessageW(input,EM_SETSEL,0,-1);
     MSG m;
@@ -220,13 +186,25 @@ static wchar_t *prompt(const wchar_t *title,const wchar_t *initial,bool multi){
         if(!IsDialogMessageW(box,&m)){TranslateMessage(&m);DispatchMessageW(&m);}
     }
     wchar_t *value=nullptr;
-    if(GetWindowLongPtrW(box,GWLP_USERDATA)==IDOK){
+    if(!readOnly&&GetWindowLongPtrW(box,GWLP_USERDATA)==IDOK){
         int len=GetWindowTextLengthW(input)+1;
         value=(wchar_t*)calloc((size_t)len,sizeof(wchar_t));
         if(value)GetWindowTextW(input,value,len);
     }
     EnableWindow(panel,TRUE);DestroyWindow(box);DeleteObject(font);SetActiveWindow(panel);
     return value;
+}
+void show_licenses(void){
+    const auto resource=FindResourceW(nullptr,MAKEINTRESOURCEW(101),RT_RCDATA);
+    if(inDialog||!resource)return;
+    const auto data=(const char*)LockResource(LoadResource(nullptr,resource));
+    const DWORD size=SizeofResource(nullptr,resource);
+    if(!data||!size||data[size-1])return;
+    wchar_t *text=wide(data);
+    if(!text)return;
+    inDialog=true;actor_covered(true);
+    prompt(L"Any2Cursor · 软件许可",text,true,true);
+    free(text);inDialog=false;reset_ticks();
 }
 void dialog_request(const Request *r){
     if(inDialog)return;

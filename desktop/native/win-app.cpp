@@ -10,6 +10,7 @@
 #include <string.h>
 
 HWND panel,actor;
+wchar_t executable[PATH_CAPACITY];
 wchar_t folder[PATH_CAPACITY];
 static const wchar_t className[]=L"Any2Cursor.Main";
 static HINSTANCE module;
@@ -206,11 +207,7 @@ static void place(bool large){
     if(height>h)height=h;
     SetWindowPos(panel,nullptr,work.left+(w-width)/2,work.top+(h-height)/2,width,height,SWP_NOZORDER|SWP_NOACTIVATE);
 }
-void window_action(const char *action){
-    if(!strcmp(action,"show"))show();
-    if(!strcmp(action,"hide"))hide();
-    if(!strcmp(action,"quit"))PostMessageW(panel,WM_CLOSE,1,0);
-}
+void quit_app(void){PostMessageW(panel,WM_CLOSE,1,0);}
 static void menu(){
     HMENU items=CreatePopupMenu();
     UINT enabled=loaded?MF_STRING:MF_STRING|MF_GRAYED;
@@ -220,6 +217,7 @@ static void menu(){
     AppendMenuW(items,enabled,3,paused?L"继续显示角色":L"暂停桌面角色");
     AppendMenuW(items,loaded&&styled?MF_STRING:MF_GRAYED,4,L"恢复系统光标");
     AppendMenuW(items,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(items,MF_STRING,6,L"软件许可…");
     AppendMenuW(items,MF_STRING,5,L"退出 Any2Cursor");
     POINT p;GetCursorPos(&p);
     SetForegroundWindow(panel);
@@ -230,6 +228,7 @@ static void menu(){
     if(choice==3)send_text(PANEL,"tray pause");
     if(choice==4)send_text(PANEL,"tray restore");
     if(choice==5)a2c_message("tray quit");
+    if(choice==6)show_licenses();
     dispatch();
 }
 static void dispose(){
@@ -243,7 +242,7 @@ static void dispose(){
 }
 static void fault(){
     if(closing)return;
-    MessageBoxW(panel,L"无法启动。请完整解压应用并确认文件夹可读写。",L"Any2Cursor",MB_ICONERROR|MB_OK);
+    MessageBoxW(panel,L"无法启动。请检查应用数据目录的读写权限。",L"Any2Cursor",MB_ICONERROR|MB_OK);
     dispose();
 }
 static void suspend(unsigned bit,bool on){
@@ -254,7 +253,7 @@ static LRESULT CALLBACK panel_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(!closing&&panel_message(hwnd,msg,wp,lp))return 1;
     if(taskbar&&msg==taskbar){
         registered=Shell_NotifyIconW(NIM_ADD,&tray);
-        if(!registered){a2c_message("tray-lost");show();}
+        if(!registered)show();
         return 0;
     }
     switch(msg){
@@ -309,12 +308,12 @@ static LRESULT CALLBACK actor_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 static bool create(){
-    DWORD n=GetModuleFileNameW(nullptr,folder,PATH_CAPACITY);
+    DWORD n=GetModuleFileNameW(nullptr,executable,PATH_CAPACITY);
     if(!n||n>=PATH_CAPACITY||!init_data())return false;
+    wcscpy(folder,executable);
     auto slash=wcsrchr(folder,L'\\');
     if(!slash)return false;
     *slash=0;
-    if(!verify_resources(folder))return false;
     WNDCLASSW wc={};
     wc.hInstance=module;wc.hIcon=LoadIconW(module,MAKEINTRESOURCEW(1));
     wc.lpszClassName=className;wc.lpfnWndProc=panel_proc;
@@ -336,13 +335,16 @@ static bool create(){
     WTSRegisterSessionNotification(panel,NOTIFY_FOR_THIS_SESSION);
     DragAcceptFiles(panel,TRUE);
     char *dir=utf8(works);
-    bool ok=dir&&start_core(dir,registered,frame_time_ms());
+    bool ok=dir&&start_core(dir,frame_time_ms());
     free(dir);if(!ok)return false;
     show();return true;
 }
-int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int){
+int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR args,int){
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_APPLICATION_DIR);
+    // Start the independent watchdog before the singleton and any UI state.
+    if(!strcmp(args,"--mouse-worker"))return run_mouse_worker();
+    if(!strcmp(args,"--restore"))return SystemParametersInfoW(SPI_SETCURSORS,0,nullptr,0)?0:1;
     HANDLE mutex=CreateMutexW(nullptr,FALSE,L"Local\\Any2Cursor.Desktop");
     if(mutex&&GetLastError()==ERROR_ALREADY_EXISTS){
         HWND other=FindWindowW(className,nullptr);

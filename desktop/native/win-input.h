@@ -1,6 +1,9 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#ifdef __cplusplus
+extern "C" int run_mouse_worker(void);
+#endif
 void start_input(char style);
 void stop_input(void);
 void pump_input(void);

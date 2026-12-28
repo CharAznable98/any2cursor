@@ -4,10 +4,10 @@
 
 | 电脑 | 选择一个应用包 |
 | --- | --- |
-| Windows 10 / 11 | [Intel 或 AMD（x64）](https://github.com/{{repository}}/releases/download/{{tag}}/Any2Cursor-Windows-x64.zip) · [ARM64](https://github.com/{{repository}}/releases/download/{{tag}}/Any2Cursor-Windows-arm64.zip) |
+| Windows 10 / 11 | [Intel 或 AMD（x64）](https://github.com/{{repository}}/releases/download/{{tag}}/Any2Cursor-Windows-x64.exe) · [ARM64](https://github.com/{{repository}}/releases/download/{{tag}}/Any2Cursor-Windows-arm64.exe) |
 | macOS 13 及以上 | [Apple 芯片](https://github.com/{{repository}}/releases/download/{{tag}}/Any2Cursor-macOS-arm64.zip) · [Intel](https://github.com/{{repository}}/releases/download/{{tag}}/Any2Cursor-macOS-x64.zip) |
 
-应用包下载和解压后均不超过 5 MB。无需另装浏览器运行时。
+Windows 下载单个 EXE，Mac 下载应用 ZIP。每个应用都小于 5 MB。
 
 **签名提示**　Windows 应用没有发布者签名，SmartScreen 可能显示警告。Mac 应用采用临时签名，未经 Apple 公证，Gatekeeper 可能阻止启动。请保留系统安全保护。
 
@@ -21,7 +21,7 @@
 
 ## 开始使用
 
-1. **只解压应用包。** Windows 解压整个文件夹后打开 `Any2Cursor.exe`。Mac 把 `Any2Cursor.app` 拖到「应用程序」后打开。
+1. Windows 直接双击下载的 `.exe`。Mac 解压后将 `Any2Cursor.app` 拖到「应用程序」再打开。
 2. 把作品 ZIP 拖进面板，或点「导入作品」选中它，无需解压作品。把鼠标移到面板外即可看到角色。
 3. 关掉面板后角色会继续运行。按 Ctrl + Alt + Shift + A（Mac 用 Control + Option + Shift + A）可暂停或继续。可以从系统托盘或菜单栏退出。
 

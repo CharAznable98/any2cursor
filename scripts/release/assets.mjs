@@ -4,17 +4,17 @@ import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {lstat,readdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {all,appZip,root} from '../../desktop/build/targets.mjs';
+import {all,appFile,root} from '../../desktop/build/targets.mjs';
 
 export const staging=join(root,'release/publish');
-export const apps=all.map(appZip);
+export const apps=all.map(appFile);
 export const works={
   'Kotone-Nunu-Cursor.zip':'nunu-desktop',
   'Miso-Cursor.zip':'miso',
   'Pepper-Cursor.zip':'pepper'
 };
 export const sums='SHA256SUMS.txt';
-const archives=[...apps,...Object.keys(works)].sort();
+const files=[...apps,...Object.keys(works)].sort();
 
 async function describe(dir,name){
   const path=join(dir,name);
@@ -30,13 +30,13 @@ export function checksums(assets){
   return assets.map(({name,digest})=>digest.slice(7)+'  '+name+'\n').join('');
 }
 
-export function describeArchives(dir){
-  return Promise.all(archives.map(name=>describe(dir,name)));
+export function describeFiles(dir){
+  return Promise.all(files.map(name=>describe(dir,name)));
 }
 
 export async function verifyAssets(dir){
-  assert.deepEqual((await readdir(dir)).sort(),[...archives,sums].sort(),'发布目录中有多余文件或缺少附件');
-  const assets=await describeArchives(dir);
+  assert.deepEqual((await readdir(dir)).sort(),[...files,sums].sort(),'发布目录中有多余文件或缺少附件');
+  const assets=await describeFiles(dir);
   const manifest=await describe(dir,sums);
   assert.equal(await readFile(join(dir,sums),'utf8'),checksums(assets),'SHA256SUMS.txt 校验失败');
   return [...assets,manifest];

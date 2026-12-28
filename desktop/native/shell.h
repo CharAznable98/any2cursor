@@ -13,7 +13,7 @@ enum { MAX_LAYOUT=16384 };
 enum Policy { AVOID_TYPING=1, AVOID_MENU=2, PAUSE_FULLSCREEN=4, SHORTCUT=8 };
 enum Context { CLEAR, TYPING, MENU_BUSY, FULL_SCREEN, EXCLUDED };
 enum LoginState { LOGIN_OFF, LOGIN_ON, LOGIN_APPROVAL, LOGIN_BLOCKED };
-enum EffectKind { CONFIG=1, PICK, SAVE, TEXT_LINE, TEXT_BLOCK, CHOOSE, CONFIRM, WINDOW_CMD, LOGIN, CHIME, ALERT };
+enum EffectKind { CONFIG=1, PICK, SAVE, TEXT_LINE, TEXT_BLOCK, CHOOSE, CONFIRM, QUIT_APP, LOGIN, CHIME, ALERT };
 struct Request { int op,a,b;const char *title,*text;const uint8_t *data;size_t size; };
 struct Tick { int x,y,side;bool rest,draw;uint8_t hz; };
 unsigned actor_hz(void);
@@ -21,7 +21,7 @@ struct Box {int x,y,w,h;};
 
 // Rust core. Strings are UTF-8. The native adapter owns handles; the core
 // owns all models, editor state, preference files, rules and animation clocks.
-bool a2c_start(const char *dir,const char *screens,int login,bool tray,double now);
+bool a2c_start(const char *dir,const char *screens,int login,double now);
 void a2c_stop(void);
 bool a2c_next(struct Request *out);
 void a2c_reply(const char *result);
@@ -39,7 +39,7 @@ void draw_item(void *ctx,uint32_t kind,const struct Box *rect,uint32_t color,int
 void play_audio(const uint8_t *data,size_t size);
 void dialog_request(const struct Request *request);
 void displays(char *json,size_t capacity);
-void window_action(const char *action);
+void quit_app(void);
 void menu_state(bool loaded,bool paused,bool styled);
 enum LoginState login_item(int change);
 void watch_context(bool on);
@@ -52,7 +52,7 @@ void move_actor(int x,int y,int width,int height);
 unsigned physical_side(unsigned side);
 
 // Lifetime and event pump shared by the two OS adapters.
-bool start_core(const char *dir,bool tray,double now);
+bool start_core(const char *dir,double now);
 void stop_core(void);
 void dispatch(void);
 void display_changed(void);

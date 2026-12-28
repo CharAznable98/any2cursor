@@ -1,6 +1,7 @@
 // Only used by Zig cross-compilation without a macOS SDK. Apple builds use
 // AppKit directly. Declarations below cover public 64-bit APIs on both CPUs.
 #pragma once
+#include "appkit-text.h"
 typedef unsigned long NSUInteger;
 typedef long NSInteger;
 #ifdef __arm64__
@@ -275,7 +276,7 @@ typedef const void *CGImageRef,*CGDataProviderRef,*CGColorSpaceRef,*CFDataRef;
 typedef void *CGContextRef;
 typedef unsigned short unichar;
 enum { NSAlertFirstButtonReturn=1000,NSAlertSecondButtonReturn=1001,NSDragOperationCopy=1,NSDragOperationNone=0,
-       NSLineBreakByTruncatingTail=4,NSTextAlignmentLeft=0,NSTextAlignmentRight=1,NSTextAlignmentCenter=2,
+       NSLineBreakByTruncatingTail=4,
        NSEventModifierFlagShift=1<<17,NSEventModifierFlagCommand=1<<20,
        NSHomeFunctionKey=0xf729,NSPageUpFunctionKey=0xf72c,NSPageDownFunctionKey=0xf72d,NSLeftArrowFunctionKey=0xf702,
        NSRightArrowFunctionKey=0xf703,NSUpArrowFunctionKey=0xf700,NSDownArrowFunctionKey=0xf701,

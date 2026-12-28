@@ -10,8 +10,8 @@ static char style;
 static enum Context current;
 static struct Request request;
 
-bool a2c_start(const char *dir,const char *screens,int login,bool tray,double now){
-    return dir && screens && !login && !tray && now==0;
+bool a2c_start(const char *dir,const char *screens,int login,double now){
+    return dir && screens && !login && now==0;
 }
 void a2c_stop(void){}
 void gpu_close(void){}
@@ -24,7 +24,7 @@ void displays(char *json,size_t n){assert(n>2);strcpy(json,"[]");}
 enum LoginState login_item(int change){assert(change==-1);return LOGIN_OFF;}
 void dialog_request(const struct Request *r){(void)r;dispatch();}
 void menu_state(bool loaded,bool paused,bool styled){(void)loaded;(void)paused;(void)styled;}
-void window_action(const char *action){(void)action;}
+void quit_app(void){}
 void play_audio(const uint8_t *data,size_t n){assert(!data&&!n);}
 bool shortcut(bool on){hotkey=on;return true;}
 void idle_mode(bool value){idle=value;}
@@ -55,7 +55,7 @@ int main(void){
     assert(!typing_hint(2450,1450,1450,900,1300));
     assert(!typing_hint(1650,1450,1450,1620,1300));
     assert(typing_hint(20,UINT32_MAX-30,0,UINT32_MAX-700,UINT32_MAX-300));
-    assert(start_core(".",false,0));
+    assert(start_core(".",0));
     configure(0);
     assert(!is_running()&&!hotkey&&!watch);
     configure(1);

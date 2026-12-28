@@ -6,10 +6,9 @@ import {createHash} from 'node:crypto';
 import {crc32} from 'node:zlib';
 import {openPromise} from 'yauzl';
 import plist from 'plist';
-import {targets,root,appZip} from './targets.mjs';
+import {targets,root,appFile} from './targets.mjs';
 import {buildVersion} from './version.mjs';
 import {enforceBudget,isApplicationPath,macImages} from './budget.mjs';
-import {resources} from './integrity.mjs';
 
 process.chdir(root);
 const version=buildVersion(JSON.parse(await readFile('package.json')));
@@ -136,9 +135,10 @@ async function verifyZip(path,base){
     if(name.includes('Contents/MacOS/'))assert.ok(mode&0o111,'Missing executable bit '+name);
   }
   for await(const file of walk(base))assert.ok(seen.has(relative(base,file).replaceAll('\\','/')),file);
-  for(const name of ['开始使用.txt','Any2Cursor-LICENSE.txt','THIRD-PARTY-NOTICES.txt'])assert.ok(seen.has(name),name);
-  assert.deepEqual(await readFile(join(base,'Any2Cursor-LICENSE.txt')),await readFile('../LICENSE'));
-  assert.deepEqual(await readFile(join(base,'THIRD-PARTY-NOTICES.txt')),await readFile('out/app/THIRD-PARTY-NOTICES.txt'));
+  const resources=join(base,'Any2Cursor.app/Contents/Resources');
+  assert.deepEqual(await readFile(join(resources,'Any2Cursor-LICENSE.txt')),await readFile('../LICENSE'));
+  assert.deepEqual(await readFile(join(resources,'THIRD-PARTY-NOTICES.txt')),await readFile('out/app/THIRD-PARTY-NOTICES.txt'));
+  assert.deepEqual(await readdir(base),['Any2Cursor.app']);
   const size=(await stat(path)).size;
   enforceBudget(path,size);enforceBudget(path,bytes);
   console.log('Verified',seen.size,'ZIP entries,',size,'bytes,',bytes,'bytes extracted');
@@ -148,20 +148,27 @@ const sums=await readFile('release/SHA256SUMS.txt','utf8');
 for(const target of targets()){
   const [platform,arch]=target.split('-'),mac=platform==='darwin';
   const dir=resolve('out/bundles/Any2Cursor-'+target);
-  const file=appZip(target);
+  const file=appFile(target);
   const archive=join('release',file);
   const binary=join(dir,'Any2Cursor'+(mac?'.app':'.exe'));
   console.log('Checking',file);
   assert.ok(sums.split('\n').includes(await hashFile(archive)+'  '+file),'Checksum mismatch');
-  if(mac)await verifyMac(binary,arch);
-  else{
-    await verifyPE(binary,arch);
-    await verifyPE(join(dir,'A2CMouse.exe'),arch);
-    const exe=await readFile(binary);
-    for(const path of resources)assert.ok(exe.includes(pageHash(await readFile(join(dir,path)))),'Missing resource digest '+path);
+  if(mac){
+    await verifyMac(binary,arch);
+    await verifyZip(archive,dir);
+  }else{
+    await verifyPE(archive,arch);
+    assert.deepEqual(await readdir(dir),['Any2Cursor.exe']);
+    const exe=await readFile(archive);
+    enforceBudget(file,exe.length);
+    assert.deepEqual(exe,await readFile(binary));
+    assert.ok(exe.includes('--mouse-worker'));
+    assert.ok(!exe.includes(Buffer.from('A2CMouse.exe','utf16le')));
+    for(const path of ['../LICENSE','out/app/THIRD-PARTY-NOTICES.txt'])
+      assert.ok(exe.includes(await readFile(path)),'Missing embedded notice '+path);
+    console.log('Verified standalone EXE,',exe.length,'bytes');
     assert.ok(exe.includes(Buffer.from(version,'utf16le')));
     assert.equal(exe.readUInt16LE(exe.readUInt32LE(60)+24+68),2,'Windows GUI subsystem');
   }
   await verifyNative(dir,mac);
-  await verifyZip(archive,dir);
 }

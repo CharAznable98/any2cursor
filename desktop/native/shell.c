@@ -96,15 +96,15 @@ void dispatch(void){
                 snprintf(response,sizeof response,"login %d",(int)login_item(r.a));a2c_message(response);break;
             }
             case CHIME:play_audio(r.data,r.size);break;
-            case WINDOW_CMD:window_action(r.a?"quit":"hide");break;
+            case QUIT_APP:quit_app();break;
             default:dialog_request(&r);break;
         }
     }
     handling=false;
 }
-bool start_core(const char *dir,bool tray,double now){
+bool start_core(const char *dir,double now){
     char layout[MAX_LAYOUT]={0};displays(layout,sizeof layout);
-    started=a2c_start(dir,layout,(int)login_item(-1),tray,now);
+    started=a2c_start(dir,layout,(int)login_item(-1),now);
     dispatch();return started;
 }
 void stop_core(void){

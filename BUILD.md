@@ -28,7 +28,7 @@ npm run package -- win32-x64
 npm run verify -- win32-x64
 ```
 
-`desktop/out/bundles/` 存放可运行的程序，`desktop/release/` 存放压缩包。Windows 和 Mac 上执行 `npm run dev` 会打包并打开当前系统的应用。同平台当前架构可省略目标名。`npm run build` 单独构建 Rust 库。`npm run source` 生成独立的 `Any2Cursor-Core-Source.zip`，内含应用源码、标准、说明和可独立运行的测试。
+`desktop/out/bundles/` 存放可运行的程序，`desktop/release/` 存放 Windows 单文件 EXE 和 macOS 应用 ZIP。Windows 和 Mac 上执行 `npm run dev` 会打包并打开当前系统的应用。同平台当前架构可省略目标名。`npm run build` 单独构建 Rust 库。`npm run source` 生成独立的 `Any2Cursor-Core-Source.zip`，内含应用源码、标准、说明和可独立运行的测试。
 
 在 Linux 上同时构建四个包，先在 `desktop/` 安装依赖并准备好上述工具。
 
@@ -38,7 +38,7 @@ npm run package -- --all
 npm run verify -- --all
 ```
 
-每个架构的 ZIP 和解压后所有文件的总和分别限 **5,000,000 字节**，计入输入助手、图标、签名和许可证。打包和解包复核均检查此限制，复核还检查可执行文件架构、运行所需文件和 macOS 签名页哈希。
+Windows EXE、Mac ZIP 和解压后的应用各自限 **5,000,000 字节**。Windows 将许可嵌入 EXE，鼠标进程使用相同的可执行文件。Mac 将许可放在 `.app/Contents/Resources` 内，签名后只打包 `.app`。复核会检查大小、架构、依赖、许可和 macOS 签名页哈希。
 
 主程序只包含运行所需的文件。四个平台构建都不需要示例模型，验证步骤会拒绝打入应用的模型、作品 ZIP 和作品清单。
 
@@ -89,6 +89,8 @@ gh workflow run release.yml
 
 - 工作流从完整 Git 历史中查找三段纯数字版本。首次为 `1.0.0`，此后取最高版本并递增末位，无需填写版本、修改 package.json 或预先创建 Git 标签。旧预览版不参与编号。
 - 发布任务串行排队，使用本次运行对应的提交。重新运行时优先使用该提交已有的版本，若提交没有版本且不包含最新正式版，则停止发布，避免旧代码成为最新版。
+- 用 `gh workflow run release.yml --ref 分支名 -f verify_only=true` 可以单独构建和检查界面。此模式跳过发布和打标签。运行记录内可以下载两个系统的原生窗口截图。
+- 发布前用 macOS Apple 芯片和 Windows x64 运行刚构建的应用，检查首次打开与载入琴音努努后的文字对齐、按钮位置、预览和 Windows 鼠标进程。两份截图只存在于运行记录，不放在发布附件中。
 - 四个应用包和三个作品包通过校验后，发布任务才会为本次提交创建缺失的 Git 标签。已有标签不会移动。
 - 仓库需允许 GitHub Actions 和 GitHub 官方动作。工作流使用本次运行的 `GITHUB_TOKEN`，无需配置个人令牌或签名密钥。
 - 只读构建任务在 Ubuntu 上交叉编译 Windows 和 macOS 的 x64、ARM64 应用，打包琴音努努、味噌、胡椒和 `SHA256SUMS.txt`。只有发布任务申请 `contents: write`。Windows 包没有发布者签名，macOS 包使用临时签名，未经 Apple 公证。

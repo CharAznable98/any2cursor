@@ -51,19 +51,12 @@ fn cstring(text: &str) -> CString {
 }
 
 #[no_mangle]
-extern "C" fn a2c_start(
-    dir: *const c_char,
-    layout: *const c_char,
-    login: i32,
-    tray: bool,
-    now: f64,
-) -> bool {
+extern "C" fn a2c_start(dir: *const c_char, layout: *const c_char, login: i32, now: f64) -> bool {
     let Ok(screens) = Screen::layout(&string(layout)) else {
         return false;
     };
     let mut app = App::new(PathBuf::from(string(dir)), screens, now);
     app.login = login;
-    app.can_hide = tray;
     WINDOW.with(|s| {
         s.replace(Some(Desktop {
             app,
@@ -193,7 +186,6 @@ extern "C" fn a2c_message(text: *const c_char) {
             "pointer" => a.pointer = data.into(),
             "silent" => a.fail("无法播放提示音。"),
             "fault" => a.fail("无法继续显示角色。请暂停后再继续。"),
-            "tray-lost" => a.can_hide = false,
             _ => (),
         }
     })
@@ -253,7 +245,11 @@ extern "C" fn a2c_paint(ctx: *mut c_void) {
         for item in &d.panel.items {
             let text = cstring(&item.text);
             let (pixels, w, h) = if item.kind == 2 {
-                let image = d.app.preview.as_ref().map(|p| &p.picture);
+                let image = if item.style == crate::panel::IMPORT_ART {
+                    Some(crate::preview::import_art())
+                } else {
+                    d.app.preview.as_ref().map(|p| &p.picture)
+                };
                 let Some(r) = image.filter(|p| !p.pixels.is_empty()) else {
                     continue;
                 };

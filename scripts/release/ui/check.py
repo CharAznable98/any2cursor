@@ -1,0 +1,49 @@
+"""Check painted pixels, including native font metrics and alignment enums."""
+from pathlib import Path
+from PIL import Image
+
+shots = Path("desktop/release/publish/shots")
+welcome = Image.open(shots / "welcome.png").convert("RGB")
+settings = Image.open(shots / "settings.png").convert("RGB")
+assert welcome.size == settings.size
+scale = welcome.width / 968
+assert scale in (1, 2), ("unexpected display scale", welcome.size)
+# Ignore just the system title bar, which is part of a macOS window capture.
+y0 = next(y for y in range(70 * int(scale)) if welcome.getpixel((100, y)) == (250, 250, 255))
+w, h = 968, round((welcome.height - y0) / scale)
+assert 580 <= h <= 704, (w, h)
+print("Client area", w, h, "scale", scale)
+
+
+def bounds(image, box, select):
+    l, t, r, b = box
+    area = image.crop((l * scale, y0 + t * scale, r * scale, y0 + b * scale))
+    mask = area.convert("L").point(lambda v: 255 if select(v) else 0)
+    rect = mask.getbbox()
+    assert rect, ("missing content", box)
+    a, c, d, f = [v / scale for v in rect]
+    return (l + a, t + c, l + d, t + f)
+
+
+def centered(name, image, box, x, y, min_width, select=lambda v: v < 175):
+    a, b, c, d = bounds(image, box, select)
+    print(name, a, b, c, d)
+    assert c - a >= min_width and d - b >= 10, (name, "clipped or missing")
+    assert abs((a + c) / 2 - x) <= 3, (name, "horizontal alignment")
+    assert abs((b + d) / 2 - y) <= 4, (name, "vertical alignment")
+
+
+top = (h - 300) // 2 - 9
+centered("title", welcome, (0, top + 155, w, top + 199), 484, top + 178, 204)
+centered("hint", welcome, (0, top + 200, w, top + 232), 484, top + 215, 205)
+centered("button", welcome, (0, top + 245, w, top + 307), 484, top + 277, 178)
+centered("label", welcome, (400, top + 258, 568, top + 296), 484, top + 277, 52, lambda v: v > 200)
+assert welcome.crop((8 * scale, welcome.height - 56 * scale, welcome.width - 8 * scale, welcome.height - 4 * scale)).getextrema() == (
+    (250, 250), (250, 250), (255, 255)), "unexpected footer"
+centered("work", settings, (38, 92, 354, 128), 196, 111, 75)
+centered("pause", settings, (835, 17, 936, 50), 886, 34, 48, lambda v: v > 200)
+right = bounds(settings, (841, 226, 937, 250), lambda v: v < 164)[2]
+assert abs(right - 926) <= 3, ("right alignment", right)
+# Check that the preview contains the actual character, not a blank surface.
+preview = settings.crop((85 * scale, y0 + 180 * scale, 297 * scale, y0 + 329 * scale))
+assert preview.convert("L").getextrema()[0] < 80, "character was not drawn"

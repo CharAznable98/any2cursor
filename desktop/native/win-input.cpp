@@ -52,8 +52,9 @@ static void failure(){
     send_text(ACTOR,"rebase");
 }
 static bool open_child(){
-    wchar_t path[PATH_CAPACITY];
-    if(!join_path(path,folder,L"A2CMouse.exe"))return false;
+    // An explicit absolute path selects this very executable, even if renamed.
+    // Only the argument after argv[0] is consumed by WinMain.
+    wchar_t args[]=L"Any2Cursor.exe --mouse-worker";
     SECURITY_ATTRIBUTES sa={sizeof sa,nullptr,TRUE};
     HANDLE in=nullptr,out=nullptr;
     PROCESS_INFORMATION process={};
@@ -62,7 +63,7 @@ static bool open_child(){
     if(CreatePipe(&in,&commands,&sa,4096)&&CreatePipe(&samples,&out,&sa,65536)&&
        SetHandleInformation(commands,HANDLE_FLAG_INHERIT,0)&&SetHandleInformation(samples,HANDLE_FLAG_INHERIT,0)){
         si.hStdInput=in;si.hStdOutput=out;si.hStdError=out;
-        if(CreateProcessW(path,nullptr,nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,folder,&si,&process)){
+        if(CreateProcessW(executable,args,nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,folder,&si,&process)){
             child=process.hProcess;CloseHandle(process.hThread);
             ping=GetTickCount64();
         }
