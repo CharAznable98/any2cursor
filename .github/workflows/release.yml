@@ -107,7 +107,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == "Windows" ]]; then python -m venv .venv; else python3 -m venv .venv; fi
           if [[ -e .venv/Scripts/python.exe ]]; then python=.venv/Scripts/python.exe; else python=.venv/bin/python; fi
-          "$python" -m pip install --only-binary=:all: Pillow==12.2.0
+          "$python" -m pip install --only-binary=:all: Pillow==12.3.0
           "$python" scripts/release/ui/check.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

@@ -5,14 +5,20 @@ from PIL import Image
 shots = Path("desktop/release/publish/shots")
 welcome = Image.open(shots / "welcome.png").convert("RGB")
 settings = Image.open(shots / "settings.png").convert("RGB")
-assert welcome.size == settings.size
+assert welcome.width == settings.width, (welcome.size, settings.size)
 scale = welcome.width / 968
 assert scale in (1, 1.25, 1.5, 1.75, 2), ("unexpected display scale", welcome.size)
-# Ignore just the system title bar, which is part of a macOS window capture.
-y0 = next(y for y in range(round(70 * scale)) if welcome.getpixel((100, y)) == (250, 250, 255))
-w, h = 968, round((welcome.height - y0) / scale)
-assert 580 <= h <= 704, (w, h)
-print("Client area", w, h, "scale", scale)
+# Windows captures the client area. AppKit includes the title bar and a
+# one-point separator over the top row of the content view. The visible
+# screen height can change between launches as the Dock adjusts.
+first_row = next(y for y in range(round(70 * scale)) if welcome.getpixel((100, y)) == (250, 250, 255))
+y0 = max(0, first_row - round(scale))
+w = 968
+for name, image in [("welcome", welcome), ("settings", settings)]:
+    height = round((image.height - y0) / scale)
+    assert 580 <= height <= 704, (name, w, height)
+    print(name, "client area", w, height, "scale", scale)
+h = round((welcome.height - y0) / scale)
 
 
 def bounds(image, box, select):
