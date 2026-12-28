@@ -1,34 +1,73 @@
 #pragma once
+#include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include "gpu.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 enum View { PANEL, ACTOR };
 enum Result { FAILURE, OK, CANCEL, MISSING };
-enum { MAX_BLOB=33*1024*1024, MAX_PACKET=1024*1024, MAX_LAYOUT=16384 };
+enum { MAX_LAYOUT=16384 };
+enum Policy { AVOID_TYPING=1, AVOID_MENU=2, PAUSE_FULLSCREEN=4, SHORTCUT=8 };
+enum Context { CLEAR, TYPING, MENU_BUSY, FULL_SCREEN, EXCLUDED };
+enum LoginState { LOGIN_OFF, LOGIN_ON, LOGIN_APPROVAL, LOGIN_BLOCKED };
+enum EffectKind { CONFIG=1, PICK, SAVE, TEXT_LINE, TEXT_BLOCK, CHOOSE, CONFIRM, WINDOW_CMD, LOGIN, CHIME, ALERT };
+struct Request { int op,a,b;const char *title,*text;const uint8_t *data;size_t size; };
+struct Tick { int x,y,side;bool rest,draw;uint8_t hz; };
+unsigned actor_hz(void);
+struct Box {int x,y,w,h;};
 
-// Browser -> native. The platform supplies the identity of the sending
-// top-level document, independently of any string in the packet.
-void message(enum View from,const char *packet);
+// Rust core. Strings are UTF-8. The native adapter owns handles; the core
+// owns all models, editor state, preference files, rules and animation clocks.
+bool a2c_start(const char *dir,const char *screens,int login,bool tray,double now);
+void a2c_stop(void);
+bool a2c_next(struct Request *out);
+void a2c_reply(const char *result);
+void a2c_drop(const char *paths);
+void a2c_message(const char *message);
+bool a2c_poll(double now,int width,int height,bool visible);
+bool a2c_event(uint32_t kind,double x,double y,double arg,double now);
+void a2c_paint(void *context);
+bool a2c_tick(double now,const char *packet,struct Tick *out);
+void a2c_present(uint32_t side);
+
+// Platform APIs, invoked only on the UI thread.
+void draw_item(void *ctx,uint32_t kind,const struct Box *rect,uint32_t color,int size,uint32_t style,
+               const char *text,const uint8_t *pixels,uint32_t width,uint32_t height);
+void play_audio(const uint8_t *data,size_t size);
+void dialog_request(const struct Request *request);
+void displays(char *json,size_t capacity);
+void window_action(const char *action);
+void menu_state(bool loaded,bool paused,bool styled);
+enum LoginState login_item(int change);
+void watch_context(bool on);
+enum Context desktop_context(unsigned flags,const char *excluded);
+bool shortcut(bool on);
+void idle_mode(bool idle);
+void run_actor(char style);
+void stop_actor(void);
+void move_actor(int x,int y,int width,int height);
+unsigned physical_side(unsigned side);
+
+// Lifetime and event pump shared by the two OS adapters.
+bool start_core(const char *dir,bool tray,double now);
+void stop_core(void);
+void dispatch(void);
 void display_changed(void);
 void suspend_actor(bool paused);
+void refresh_context(void);
+void actor_covered(bool covered);
+void shortcut_pressed(void);
 void actor_failed(void);
 void reset_ticks(void);
 void shutdown_actor(void);
 bool is_running(void);
 bool can_tick(double now);
+bool skip_unchanged(double now,double x,double y,bool events);
 void tick_sent(double now,const char *packet);
-
-// Native -> browser. No arbitrary command, URL, or path is exposed to JS.
-void send_text(enum View to,const char *text);
-const char *platform_name(void);
-bool has_tray(void);
-void displays(char *json,size_t capacity);
-void window_action(const char *action);
-void menu_state(bool loaded,bool paused,bool styled);
-void run_actor(char style);
-void stop_actor(void);
-void move_actor(int x,int y,int width,int height);
-enum Result read_local(const char *name,unsigned char **data,size_t *size,size_t limit);
-enum Result write_local(const char *name,const unsigned char *data,size_t size,bool exclusive);
-enum Result delete_local(const char *name);
-enum Result export_user(const char *kind,const unsigned char *data,size_t size,size_t split);
+void send_text(enum View from,const char *text);
+#ifdef __cplusplus
+}
+#endif

@@ -353,6 +353,31 @@ def check(page):
         assert page.locator('#message.error').count() == 1
         assert recipe() == expected
     print('Bad file and missing clip rollback passed')
+    upload(model)
+    page.click('#companion')
+    for key, clip in [('Run','trot'),('Touch','tilt'),('Wave','swat'),('Rest','stretch')]:
+        page.select_option('#pick'+key, clip)
+    page.fill('#pickRestMs', '3200')
+    apply()
+    quick = recipe()
+    assert quick['events']=={'idle':'breathe','middleDown':'swat'}
+    assert [r['clip'] for r in quick['rules']]==['trot','tilt','stretch']
+    assert quick['rules'][2]['when']['all'][1]['value']==3200
+    assert quick['clipOptions']['tilt']['interrupt']=='chase'
+    page.click('#clipSettings')
+    page.select_option('#optionClip','swat')
+    page.fill('#optionHint','移动时按一下中键')
+    page.select_option('#soundWave','triangle')
+    page.fill('#notes','440，660')
+    page.fill('#noteMs','85')
+    apply()
+    customized=recipe()
+    sound=customized['clipOptions']['swat']['sound']
+    assert sound['notes']==[440,660] and sound['noteMs']==85 and sound['wave']=='triangle'
+    assert customized['clipOptions']['swat']['hint']=='移动时按一下中键'
+    upload(download('#save'),model)
+    assert recipe()==customized
+    print('Bare GLB companion actions, sound, hint and rule re-import passed')
     for env, names in [('SAMPLE_FOX', ['Survey','Walk','Run']), ('SAMPLE_CESIUM', ['@0'])]:
         if not os.getenv(env):
             continue
@@ -401,8 +426,11 @@ def check(page):
 
 if __name__ == '__main__':
     with sync_playwright() as pw:
+        # Leave WebGL available, but avoid making software compositing
+        # compete with a short-lived animation for the same GPU process.
         browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'),
-                                     args=['--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+                                     args=['--disable-gpu-compositing','--use-angle=swiftshader',
+                                           '--enable-unsafe-swiftshader'])
         tab = browser.new_page(viewport={'width':1400,'height':1040}, offline=True)
         tab.on('pageerror', lambda e: errors.append(str(e)))
         tab.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)

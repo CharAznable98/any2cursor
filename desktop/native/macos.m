@@ -136,6 +136,7 @@ void pump_input(double now,double top){
     if(styled&&!ownsHide){styled=NO;send_text(PANEL,"pointer blocked");}
     if(!can_tick(now))return;
     NSPoint p=[NSEvent mouseLocation];
+    if(skip_unchanged(now,p.x,top-p.y,length>0))return;
     static char packet[CAPACITY*180+128];
     size_t pos=(size_t)snprintf(packet,sizeof packet,"tick %.4f %.4f\n",p.x,top-p.y);
     for(unsigned i=0;i<length;i++){

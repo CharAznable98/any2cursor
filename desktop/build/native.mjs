@@ -1,16 +1,15 @@
-import {mkdirSync,readFileSync,writeFileSync,copyFileSync} from 'node:fs';
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,dirname,resolve} from 'node:path';
 import {run,targets,nativeFile,root} from './targets.mjs';
 import {buildVersion} from './version.mjs';
 import {icons} from './icons.mjs';
 import {resourceTable} from './integrity.mjs';
-import {webview2} from './webview2.mjs';
+import {shaders} from './shaders.mjs';
 import {appleStubs} from './apple.mjs';
 
 process.chdir(root);
 const list=targets();
 const zig=process.env.ZIG||'zig';
-const sdk=list.some(t=>t.startsWith('win32'))?await webview2():null;
 const version=buildVersion(JSON.parse(readFileSync('package.json')));
 icons();
 function resources(dir){
@@ -35,26 +34,33 @@ for(const target of list){
   const cpu=arch==='x64'?'x86_64':'aarch64';
   const flags=['-Os','-Wall','-Wextra','-Werror'];
   console.log('Building',target);
+  const triple=cpu+(platform==='darwin'?'-apple-darwin':arch==='x64'?'-pc-windows-gnu':'-pc-windows-gnullvm');
+  const targetDir=resolve(process.env.CARGO_TARGET_DIR||'target');
+  run(process.env.CARGO||'cargo',['build','--lib','--features','native','--release','--locked','--target',triple,'--target-dir',targetDir]);
+  const lib=join(targetDir,triple,'release','libany2cursor.a');
+  shaders(dir,platform);
   if(platform==='darwin'){
-    const apple=[...flags,'-fblocks','-fno-objc-arc','-Wno-deprecated-declarations',
-      'native/shell.c','native/storage-posix.c','native/macos.m','native/mac-app.m','-o',output];
+    const apple=[...flags,'-fblocks','-fno-objc-arc','-Wno-deprecated-declarations','-I',dir,
+      'native/shell.c','native/macos.m','native/mac-app.m','native/mac-panel.m','native/mac-gpu.m',
+      lib,'-Wl,-dead_strip','-o',output];
     if(process.platform==='darwin'&&!process.env.ZIG){
       run('xcrun',['clang','-arch',arch==='x64'?'x86_64':'arm64','-mmacosx-version-min=13.0',
-        '-framework','AppKit','-framework','WebKit','-framework','CoreGraphics',...apple]);
+        ...['AppKit','Foundation','CoreGraphics','Carbon','ServiceManagement','QuartzCore','Metal']
+          .flatMap(v=>['-framework',v]),...apple]);
     }else{
       run(zig,['cc','-target',cpu+'-macos.13.0-none','-DA2C_CROSS','-Wl,-headerpad,0x1000',
         ...apple,...appleStubs('out/apple-stubs')]);
     }
   }else{
-    const base=join(sdk,'build/native');
     const windows=['cc',...flags,'-target',cpu+'-windows-gnu','-s'];
     run(zig,[...windows,'native/windows.c','-luser32','-lgdi32','-o',join(dir,'A2CMouse.exe')]);
-    copyFileSync(join(base,arch,'WebView2Loader.dll'),join(dir,'WebView2Loader.dll'));
-    copyFileSync(join(sdk,'LICENSE.txt'),join(dir,'WebView2-LICENSE.txt'));
     resourceTable(dir);
-    run(zig,[...windows,'-fno-exceptions','-fno-rtti','-nostdlib++','-I','native','-I',dir,'-isystem',join(base,'include'),
-      'native/shell.c','native/win-view.cpp','native/win-app.cpp','native/win-input.cpp','native/win-files.cpp',resources(dir),
-      '-luser32','-lgdi32','-lole32','-luuid','-ldcomp','-lshell32','-lshcore','-lcomdlg32','-lwtsapi32',
-      '-lwinmm','-lbcrypt','-Wl,--subsystem,windows','-o',output]);
+    run(zig,[...windows,'-fno-exceptions','-fno-rtti','-nostdlib++','-I',dir,
+      'native/shell.c','native/win-app.cpp','native/win-panel.cpp','native/win-gpu.cpp',
+      'native/win-input.cpp','native/win-files.cpp',resources(dir),lib,
+      '-luser32','-lgdi32','-lole32','-luuid','-ldcomp','-ld3d11','-ld3dcompiler_47','-ldxgi',
+      '-lshell32','-lshcore','-lcomdlg32','-lwtsapi32','-lwinmm','-lbcrypt','-lmsimg32',
+      '-lkernel32','-lntdll','-luserenv','-lws2_32','-ldbghelp','-lapi-ms-win-core-synch-l1-2-0','-lunwind',
+      '-Wl,--subsystem,windows','-o',output]);
   }
 }

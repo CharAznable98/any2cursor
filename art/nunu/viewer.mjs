@@ -147,7 +147,7 @@ async function show(){
     const b=document.createElement('button');
     b.innerHTML='<svg aria-hidden="true"><use href="#'+name+'"/></svg>'+title;
     b.dataset.clip=name;
-    b.title=title+' · '+((buttons.size+1)%10);
+    b.title=title+(buttons.size<10?' · '+((buttons.size+1)%10):'');
     b.onclick=()=>select(name);
     el('motions').append(b);
     buttons.set(name,b);

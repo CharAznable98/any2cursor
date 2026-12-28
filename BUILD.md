@@ -1,31 +1,46 @@
 # 构建 Any2Cursor
 
-## 在源码目录构建
+## 构建桌面应用
 
-使用 Node.js 22.14+ 和 npm。Windows 准备 Zig 0.14.1 并将 `zig` 加入 PATH，或以环境变量 `ZIG` 指向其可执行文件。Mac 本机使用 Xcode Command Line Tools 提供的 clang 和 codesign。两个工作目录各自有依赖锁。
+桌面程序在 Windows 和 macOS 上使用系统窗口、菜单、对话框、输入与图形 API。Rust 实现作品库、编辑器、事件与动画、GLB 解析和渲染。Node.js 只在开发时生成图标、调用编译器、打包和复核。构建主程序无需下载样例或安装 `review/` 的依赖。
 
-Windows 10/11 使用系统的 [WebView2 常青版运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。编译 Windows 目标时，`desktop/build/webview2.mjs` 用 curl 从 NuGet 下载 Microsoft.Web.WebView2 1.0.3537.50，检查整包及所用文件的 SHA-256，只提取头文件、两种架构的加载器和许可。离线构建可把 `WEBVIEW2_SDK` 指向该版本 NuGet 包解压后的根目录。macOS 13+ 使用系统的 AppKit 和 WebKit。
+工具准备
+
+- 使用稳定版 Rust 和 Cargo。发布工作流固定在 1.101.0，依赖由 `desktop/Cargo.lock` 锁定。安装目标标准库时请使用下表的完整名称。
+- 使用 Node.js 22.14+、npm 和本机 C 编译器。Windows 准备 Zig 0.14.1 和适用于本机 Rust 工具链的链接器，Mac 使用 Xcode Command Line Tools。
+- 编译 Windows 目标或在 Linux 上交叉编译时，用 `ZIG` 指定 Zig 的绝对路径，或将 `zig` 加入 PATH。非 Mac 宿主还需 apple-codesign 0.29.0，设置 `RCODESIGN` 或将 `rcodesign` 加入 PATH。
+- 在 Mac 上构建 Mac 应用时，取消设置 `ZIG`，让脚本使用 `xcrun clang`、Apple SDK 和 `codesign`。其他宿主构建 Mac 应用时，Zig 使用本仓库的 ABI 声明和链接桩，包内不含 Apple SDK。交叉编译成功无法证明系统权限、着色器和合成效果在真机正常。
+
+| 应用目标 | rustup target add 后面的名称 | 系统 |
+| --- | --- | --- |
+| `win32-x64` | `x86_64-pc-windows-gnu` | Windows 10 / 11 |
+| `win32-arm64` | `aarch64-pc-windows-gnullvm` | Windows on ARM |
+| `darwin-arm64` | `aarch64-apple-darwin` | macOS 13+，Apple 芯片 |
+| `darwin-x64` | `x86_64-apple-darwin` | macOS 13+，Intel |
+
+以 Windows x64 为例，从源码根目录执行以下命令。
 
 ```sh
-cd review
+cd desktop
+rustup target add x86_64-pc-windows-gnu
 npm ci --ignore-scripts
-cd ../desktop
-npm ci --ignore-scripts
-npm run dev
+npm run package -- win32-x64
+npm run verify -- win32-x64
 ```
 
-主工程的构建和单元测试不依赖美术文件。运行 `npm run source` 生成 `release/Any2Cursor-Core-Source.zip`，只包含桌面宿主、共享引擎、编辑器、标准、文档和测试代码。
+`desktop/out/bundles/` 存放可运行的程序，`desktop/release/` 存放压缩包。Windows 和 Mac 上执行 `npm run dev` 会打包并打开当前系统的应用。同平台当前架构可省略目标名。`npm run build` 单独构建 Rust 库。`npm run source` 生成独立的 `Any2Cursor-Core-Source.zip`，内含应用源码、标准、说明和可独立运行的测试。
 
-同系统同架构构建时，运行 `npm run package` 和 `npm run verify`。指定架构时两条命令都加上同一个目标，例如 `npm run package -- win32-x64` 和 `npm run verify -- win32-x64`。解包目录在 `desktop/out/bundles/`，ZIP 和校验和在 `desktop/release/`。每次打包都会重建生产代码，排除测试输入源。
-
-交叉构建需要 Zig 0.14.1 和 apple-codesign 0.29.0 的 `rcodesign`。可用 `ZIG` 和 `RCODESIGN` 指定路径。Linux 上的 macOS 构建使用 `desktop/native/appkit-abi.h` 的声明和 `desktop/build/apple.mjs` 生成的链接桩，不复制系统框架。工具链齐全后运行以下命令。
+在 Linux 上同时构建四个包，先在 `desktop/` 安装依赖并准备好上述工具。
 
 ```sh
+rustup target add x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm aarch64-apple-darwin x86_64-apple-darwin
 npm run package -- --all
 npm run verify -- --all
 ```
 
-每个平台和架构单独限制为 **5,000,000 字节**。打包和复核都会检查整个 ZIP 的字节数及解压后所有文件的字节总和，含应用、加载器、输入助手、图标、签名及许可。作品 ZIP、用户数据和系统运行时单独管理。
+每个架构的 ZIP 和解压后所有文件的总和分别限 **5,000,000 字节**，计入输入助手、图标、签名和许可证。打包和解包复核均检查此限制，复核还检查可执行文件架构、运行所需文件和 macOS 签名页哈希。
+
+主程序只包含运行所需的文件。四个平台构建都不需要示例模型，验证步骤会拒绝打入应用的模型、作品 ZIP 和作品清单。
 
 ## 独立发布作品
 
@@ -45,6 +60,7 @@ npm run work -- check ./release/MyWork.zip
 在完整仓库的 `review/` 目录执行以下命令，生成两个可离线使用的 HTML 文件及可嵌入的事件引擎。
 
 ```sh
+npm ci --ignore-scripts
 npm run build
 node build.mjs --nunu
 node dist/engine/example.mjs
@@ -90,9 +106,17 @@ node scripts/release/build.mjs 1.0.0
 
 只取 `desktop/release/publish/` 中的文件。需要在 Linux x86_64 上准备工具时，可运行 `bash scripts/release/toolchain.sh /tmp/any2cursor-tools`，目标目录需尚未存在。把 `ZIG`、`RCODESIGN` 分别指向该目录下的 `ziglang/zig` 和 `rcodesign`。
 
+
 ## 验证
 
-- 在 `review/` 和 `desktop/` 分别运行 `npm test`。完整开发仓库还可以在 `review/` 运行 `python3 check_browser.py` 检查独立浏览器演示页。
-- Windows 下可用 Zig 编译光标热点测试，运行 `zig cc -O2 tests/windows-cursor.c -luser32 -lgdi32 -o out/cursor-test.exe` 和 `.\out\cursor-test.exe`。它创建临时私有光标，覆盖两种样式和 14 个系统角色，不修改系统方案。
-- Linux 集成检查 需要 C 编译器和 Chromium（默认 `/usr/bin/chromium`，可用 `CHROMIUM` 指定）。在 `desktop/` 运行 `npm run integration`。测试将两个浏览器页面接入实际的 C 消息处理和文件存储，模拟操作系统的窗口、托盘和鼠标输入。默认使用内存生成的模型。用 `A2C_TEST_WORK=/绝对路径/Kotone-Nunu-Cursor.zip` 可额外检查放大、点击区域、可变步频与编辑器。用 `A2C_WEBKIT=1` 和 `A2C_WEBKIT_BIN` 可改用与 Playwright 锁定版本一致的 WebKit 启动程序。
-- 测试输出写在 `desktop/out/integration/` 和 `desktop/test-runs/`，不随主程序分发。真实透明窗口、点击穿透、鼠标样式恢复及混合缩放仍需按[目标系统验收清单](docs/04-validation.md)实测。
+- 在 `desktop/` 执行 `npm test`。这会运行 Rust 测试、C 平台接口模拟和打包检查。也可以执行 `cargo fmt --all --check` 和 `cargo clippy --all-targets --locked -- -D warnings`。对含平台桥接的构建，在 `cargo clippy` 上指定 `--lib --features native --target` 及表中的完整目标名。
+- 完整仓库的 `review/` 提供独立作者工具。安装该目录的 npm 依赖后，执行 `npm test --prefix review` 和 `npm run integration --prefix desktop`。后者以相同的作品和鼠标样本驱动两套实现，逐帧核对事件、位移、转向、步态和动作时间。
+- Windows 可在 `desktop/` 运行 `zig cc -O2 tests/windows-cursor.c -luser32 -lgdi32 -o out/cursor-test.exe`，再运行 `.\out\cursor-test.exe`。它仅创建私有光标，不改系统方案。
+- 运行目标系统验收前请阅读[检查清单](docs/04-validation.md)，关注透明窗口、跨屏、光标恢复和暂停行为。
+
+以下 Rust 工具可以直接读取外部作品，无需运行桌面程序。在 `desktop/` 中将路径换成要检查的作品。`profile` 测 300 帧的运行逻辑与软件光栅耗时，结果不包含窗口合成、GPU 或真实输入延迟。`replay` 接受每行一条的 JSON，输出时间、动作、位置和状态。在作品和尺寸后可依次指定图像边长、音量和帧率，例如 `96 0 0 120`。用环境变量 `A2C_TRACK_NODES=Head,Foot.L,Foot.R` 可记录绘制帧的节点位置及运动状态。可选的像素和音频输出格式见 [replay.rs](desktop/examples/replay.rs)。
+
+```sh
+cargo run --locked --release --example profile -- ../examples/nunu-desktop 96 158
+echo '{"t":0,"x":700,"y":500}' | cargo run --locked --release --example replay -- ../examples/nunu-desktop 96
+```

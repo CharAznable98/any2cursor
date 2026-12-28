@@ -5,6 +5,43 @@ export {checkWork} from './work.mjs';
 
 import {maxBytes} from './files.mjs';
 export {maxBytes};
+// Preserve original glTF joint names (including dots). A subtree can be
+// selected only if the root is unambiguous and the clip moves a joint in it.
+function boneCatalog(g,names){
+  const joints=new Set((g.skins??[]).flatMap(s=>s.joints));
+  const parents=new Map(),counts=new Map();
+  for(const [i,n] of g.nodes.entries()){
+    for(const child of n.children??[])parents.set(child,i);
+    if(joints.has(i)&&n.name)counts.set(n.name,(counts.get(n.name)??0)+1);
+  }
+  return Object.fromEntries(g.animations.map((anim,i)=>{
+    const selected=new Set();
+    for(const channel of anim.channels){
+      let j=channel.target.node;
+      if(!joints.has(j)||channel.target.path==='weights')continue;
+      while(j!==undefined&&!selected.has(j)){
+        selected.add(j);j=parents.get(j);
+      }
+    }
+    return [names[i],[...selected].filter(j=>joints.has(j)).map(j=>g.nodes[j].name)
+      .filter(n=>n?.trim()&&counts.get(n)===1&&[...n].length<=96&&!/[\u0000-\u001f\u007f]/.test(n))];
+  }));
+}
+export function checkLayers(work,bones,nodes){
+  if(work.motion&&nodes){
+    const groups=[...(work.motion.springs??[]),...(work.motion.drivers??[]),
+      ...Object.values(work.motion.clips??{}).map(c=>c.strideSync)];
+    for(const group of groups)for(const name of group?.nodes??[]){
+      requireRule(nodes.has(name),'CLIP','/motion','请使用当前场景中唯一的节点或骨骼名称「'+name+'」。');
+    }
+  }
+  for(const [name,opts] of Object.entries(work.clipOptions??{})){
+    for(const root of opts.bones??[]){
+      requireRule(Object.hasOwn(bones,name)&&bones[name].includes(root),'CLIP','/clipOptions/'+name+'/bones',
+        '动画「'+name+'」找不到唯一且带动作的骨骼分支「'+root+'」。');
+    }
+  }
+}
 export function checkModel(g) {
   requireRule(g.asset?.version==='2.0' && g.buffers?.length===1 &&
     !Object.hasOwn(g.buffers[0],'uri') && !g.extensionsUsed?.length && !g.extensionsRequired?.length &&
@@ -64,5 +101,12 @@ export async function inspect(bytes) {
   const first=issues.messages.find(m=>m.severity===0);
   requireRule(!issues.numErrors && !issues.truncated,'GLTF',first?.pointer??'',
     'glTF 校验未通过，检查 '+(first?.code??'模型数据')+'。');
-  return {names,issues};
+  const scene=new Set(g.scenes[0].nodes), counts=new Map();
+  for(const i of scene){
+    const {name,children}=g.nodes[i];
+    if(name)counts.set(name,(counts.get(name)??0)+1);
+    for(const child of children??[])scene.add(child);
+  }
+  const nodes=new Set([...counts].filter(([,n])=>n===1).map(([name])=>name));
+  return {names,issues,bones:boneCatalog(g,names),nodes};
 }

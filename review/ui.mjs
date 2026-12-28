@@ -2,7 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {makeRenderer} from './software.mjs';
 import validate from './dist/validate.cjs';
-import {inspect,checkWork} from './contract.mjs';
+import {inspect,checkWork,checkLayers} from './contract.mjs';
 import {createPlayer,nextYaw,followDistance} from './behavior.mjs';
 import {createAnimator} from './animation.mjs';
 import {referenceSize} from './region.mjs';
@@ -30,7 +30,10 @@ let guideRadius=.9*modelRadius, orbitTargets=[], guide, demonstration=null, samp
 let lastInspect=-Infinity,logKey='';
 const studio=setupStudio({get:()=>current,commit(work){
   serializeManifest(work);
+  checkLayers(work,current.bones,current.nodes);
+  const changed=JSON.stringify(current.work.events)!==JSON.stringify(work.events);
   current.work=checkWork(work,current.names,validate);
+  if(changed)renderBindings();
   reset();
   message('设置已应用。在预览区操作，或展开输入模拟来检验。');
 },solo});
@@ -175,8 +178,9 @@ function release(root){
   });
 }
 async function prepare(bytes,manifest,title){
-  const {names}=await inspect(bytes);
+  const {names,bones,nodes}=await inspect(bytes);
   const work=checkWork(structuredClone(manifest??newWork(title,names)),names,validate);
+  checkLayers(work,bones,nodes);
   const gltf=await new GLTFLoader().parseAsync(bytes.buffer,'');
   const root=gltf.scene;
   try{
@@ -193,7 +197,7 @@ async function prepare(bytes,manifest,title){
     const durations=new Map(gltf.animations.map((clip,i)=>[names[i],clip.duration*1000]));
     // Use the projected desktop reference square, independent of zoom.
     const size=modelRadius*side/radius;
-    return {work,bytes,pivot,animator,durations,names,size,original:{...work.events}};
+    return {work,bytes,pivot,animator,durations,names,bones,nodes,size,original:{...work.events}};
   }catch(e){release(root);throw e;}
 }
 function takeReference(){
@@ -487,8 +491,11 @@ function frame(){
     animator.update(dt/1000);
     const changed=previousPlayback?.clip!==playing.clip||previousPlayback?.loop!==playing.loop||
       previousPlayback?.startedMs!==playing.startedMs;
-    if(changed)animator.play(playing.clip,playing.loop,playing.elapsedMs??Math.max(0,now-playing.startedMs));
-    if(changed||previousPlayback.rate!==playing.rate)animator.setRate(playing.rate);
+    const base=playing.underlay??playing,lastBase=previousPlayback?.underlay??previousPlayback;
+    const switchBase=lastBase?.clip!==base.clip||lastBase.loop!==base.loop||lastBase.startedMs!==base.startedMs;
+    if(switchBase)animator.play(base.clip,base.loop,base.elapsedMs??Math.max(0,now-base.startedMs));
+    if(switchBase||lastBase.rate!==base.rate)animator.setRate(base.rate);
+    animator.apply(playing,now);
     if(changed||previousPlayback.event!==playing.event){
       for(const [id,row] of activeRows)row.classList.toggle('active',id===playing.event);
       studio.active(playing.event);

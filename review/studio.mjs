@@ -1,6 +1,7 @@
 import {signals,buttons,metrics,ops,defaults,settings,recognitionDefaults,titles} from './events.mjs';
 import {shapes} from './region.mjs';
-import {clipLabel} from './author.mjs';
+import {clipLabel,withCompanionActions} from './author.mjs';
+import {createChime} from './sound.mjs';
 import {orbitConfig,orbitFields} from './orbit.mjs';
 
 const el=id=>document.getElementById(id);
@@ -209,6 +210,103 @@ export function setupStudio({get,commit,solo}){
       if(!dialog.open){el('message').textContent=error.textContent;render();}
     }
   }
+  function companionEditor(){
+    const {work,names}=get(),selected={restMs:4000};
+    const clips=Object.fromEntries([['','保留现状'],...names.map(name=>[name,clipLabel(work,name)])]);
+    show('快速配置跟随互动',()=>{
+      try{transact(withCompanionActions(work,selected));}
+      catch(e){error.hidden=false;error.textContent=e.message;}
+    });
+    body.append(heading('选择这个模型的动作'),
+      hint('只添加你选中的动作。选择中键动作会更新原有的中键绑定。生成的规则和动画设置都能继续编辑。'),
+      grid(choice('pickRun','跟随 · 跑步',selected,'run',clips,''),
+        choice('pickWalk','跟随 · 走路（选填）',selected,'walk',clips,'')),
+      hint('跑步可单独使用。再选一段走路，角色就能根据速度切换步态。两个片段应从同一只脚落地开始。'),
+      grid(choice('pickTouch','左键点角色',selected,'touch',clips,''),
+        choice('pickWave','按下中键',selected,'wave',clips,'')),
+      hint('轻触时原地回应，移出停距后继续追赶。需要边走边招手时，可在动画设置中选择上身骨骼。'),
+      grid(choice('pickRest','空闲时播放',selected,'rest',clips,''),
+        field('pickRestMs','空闲多久 · ms',selected,'restMs',{min:100,max:3600000})),
+      hint('空闲动作会在鼠标重新操作时结束。已有动画打断设置会保留。'));
+  }
+  function clipEditor(){
+    const {work,names,bones}=get();
+    const options=structuredClone(work.clipOptions??{});
+    let clip=names[0];
+    const synth=createChime({unavailable:()=>{
+      error.hidden=false;error.textContent='无法试听，请检查设备的音频设置。';
+    }});
+    show('动画设置',()=>{
+      const candidate=structuredClone(work);
+      const entries=Object.entries(options).filter(([,config])=>Object.keys(config).length);
+      if(entries.length)candidate.clipOptions=Object.fromEntries(entries);
+      else delete candidate.clipOptions;
+      transact(candidate);
+    });
+    dialog.addEventListener('close',()=>synth.release(),{once:true});
+    const form=box('');
+    const picker=select('optionClip',Object.fromEntries(names.map(name=>[name,clipLabel(work,name)])),
+      clip,value=>{clip=value;draw();});
+    function draw(){
+      error.hidden=true;synth.stop();form.replaceChildren();
+      if(!Object.hasOwn(options,clip))Object.defineProperty(options,clip,{value:{},enumerable:true,configurable:true});
+      const config=options[clip];
+      const roots=bones[clip]??[];
+      form.append(grid(field('optionHint','玩法卡片上的提示 · 可选',config,'hint',{optional:true})),
+        heading('单次动作'),
+        grid(choice('interrupt','提前结束的条件',config,'interrupt',
+          {'':'按优先级播放','input':'有新的鼠标操作','move':'鼠标移动','chase':'指针超出停距（跟随）'},'')),
+        hint('动作的优先级仍然有效。循环动画由触发条件控制。'));
+      if(roots.length){
+        const layer=box('boneList');
+        for(const spec of roots){
+          const check=node('input');check.type='checkbox';check.value=spec;
+          check.checked=config.bones?.includes(spec)??false;
+          check.onchange=()=>{
+            const chosen=[...layer.querySelectorAll('input:checked')].map(input=>input.value);
+            if(chosen.length>16){check.checked=false;error.hidden=false;error.textContent='最多选择 16 个骨骼分支。';return;}
+            error.hidden=true;
+            if(chosen.length)config.bones=chosen;else delete config.bones;
+          };
+          const item=node('label');item.append(check,node('span',spec));layer.append(item);
+        }
+        form.append(heading('只控制指定骨骼'),hint('不选时播放全身动作。勾选后包含子骨骼，其他部位会继续待机或走跑。'),layer);
+      }else form.append(hint('这个片段没有可单独指定的骨骼分支，将播放全身动作。'));
+      const sound=box('');
+      const toggle=select('soundWave',{'':'不发声',sine:'柔和 · 正弦波',triangle:'清脆 · 三角波'},
+        config.sound?config.sound.wave??'sine':'',value=>{
+          synth.stop();
+          if(!value)delete config.sound;
+          else config.sound={notes:[659,988],noteMs:90,...config.sound,wave:value};
+          refresh();
+        });
+      function refresh(){
+        sound.replaceChildren();
+        const s=config.sound;
+        if(!s)return;
+        const notes=node('input');notes.id='notes';notes.type='text';notes.maxLength=64;
+        notes.value=s.notes.join(', ');notes.required=true;
+        notes.oninput=()=>{
+          s.notes=notes.value.trim().split(/[,，\s]+/).map(Number);
+          notes.setCustomValidity(s.notes.length>8||s.notes.some(n=>!Number.isInteger(n)||n<55||n>2400)?
+            '请用逗号分隔 1 至 8 个频率，每个为 55 至 2400 的整数。':'');
+        };
+        const preview=button('试听',()=>{
+          if(el('editForm').reportValidity())synth.play(s,50);
+        });
+        sound.append(grid(label('音高 · Hz，逗号分隔',notes)),
+          grid(field('noteMs','单音时长 · ms',s,'noteMs',{min:25,max:220}),
+            field('delayMs','延迟 · ms',s,'delayMs',{min:0,max:2000,value:0}),
+            field('soundGain','相对音量 · 0 到 1',s,'gain',{min:0,max:1,step:'any',value:.4})),
+          hint('最多 8 个音，频率 55 到 2400 Hz。试听使用 50% 音量，桌面音量由使用者决定。'),preview);
+      }
+      form.append(heading('动作开始时的音效'),grid(label('音色',toggle)),sound);
+      refresh();
+    }
+    extra.append(button('重置此动画',()=>{delete options[clip];draw();}));
+    body.append(grid(label('动画片段',picker)),form);
+    draw();
+  }
   function settingsEditor(orbitFirst=false){
     const candidate=structuredClone(get().work);
     const r=candidate.recognition=structuredClone(candidate.recognition??{});
@@ -365,6 +463,22 @@ export function setupStudio({get,commit,solo}){
           field('strideMin','最低倍率',rule.stride,'minRate',{min:.1,max:1,step:'any'}),
           field('strideMax','最高倍率',rule.stride,'maxRate',{min:1,max:4,step:'any'})),
           hint('身长按显示尺寸计算。只在跟随模式调整循环速度，单次动作保持原速。'));
+        if(!cadence.hidden&&rule.stride){
+          const choices=Object.fromEntries([['','只用主片段'],...names.filter(n=>n!==rule.clip).map(n=>[n,clipLabel(work,n)])]);
+          if(rule.stride.walk?.clip===rule.clip)delete rule.stride.walk;
+          const walking=select('walkClip',choices,rule.stride.walk?.clip??'',value=>{
+            if(value)rule.stride.walk={length:.92,runAt:1.85,walkAt:1.35,...rule.stride.walk,clip:value};
+            else delete rule.stride.walk;
+            refreshTravel();
+          });
+          stride.append(grid(label('慢速走路片段 · 可选',walking)));
+          const walk=rule.stride.walk;
+          if(walk)stride.append(grid(
+            field('walkLength','走路每周期的身长',walk,'length',{min:.05,max:20,step:'any'}),
+            field('walkAt','退回走路 · 身长/秒',walk,'walkAt',{min:.05,max:20,step:'any'}),
+            field('runAt','开始跑步 · 身长/秒',walk,'runAt',{min:.05,max:20,step:'any'})),
+            hint('走路阈值要低于跑步阈值。走路按实际距离推进，可以慢到停住。两个片段的落脚点应对齐。'));
+        }
       }
       clipChoice.addEventListener('change',refreshTravel);
       playChoice.addEventListener('change',refreshTravel);
@@ -451,6 +565,8 @@ export function setupStudio({get,commit,solo}){
   function active(id){for(const [key,row] of rows)row.classList.toggle('active',key===id);}
   el('ruleTab').onclick=()=>switchTab('rule');
   el('presetTab').onclick=()=>switchTab('preset');
+  el('clipSettings').onclick=clipEditor;
+  el('companion').onclick=companionEditor;
   el('settings').onclick=()=>settingsEditor();
   el('createRule').onclick=()=>edit();
   el('closeEditor').onclick=el('cancelEditor').onclick=()=>dialog.close();

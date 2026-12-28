@@ -173,6 +173,16 @@
       },
       "maxProperties": 64
     },
+    "clipOptions": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/clipOptions"
+      },
+      "maxProperties": 64
+    },
     "recognition": {
       "type": "object",
       "additionalProperties": false,
@@ -219,8 +229,53 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 3600000
+        },
+        "shake": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "axis": {
+              "enum": [
+                "x",
+                "y"
+              ]
+            },
+            "distance": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 2000
+            },
+            "strokeMs": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 5000
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 32
+            },
+            "withinMs": {
+              "type": "integer",
+              "minimum": 20,
+              "maximum": 10000
+            },
+            "cooldownMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 60000
+            },
+            "fastSpeed": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 100000
+            }
+          }
         }
       }
+    },
+    "motion": {
+      "$ref": "#/$defs/motion"
     },
     "initialState": {
       "$ref": "#/$defs/label"
@@ -246,6 +301,425 @@
     "events"
   ],
   "$defs": {
+    "motion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "follow": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "target": {
+              "enum": [
+                "radius",
+                "trail"
+              ]
+            },
+            "response": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 160
+            },
+            "damping": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 4
+            },
+            "dragGain": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 8
+            },
+            "leash": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 2
+            },
+            "depth": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 1
+            },
+            "projection": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 1
+            },
+            "offsetY": {
+              "type": "number",
+              "minimum": -256,
+              "maximum": 256
+            },
+            "initialYaw": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            },
+            "restYaw": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 180
+            },
+            "restTolerance": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 180
+            },
+            "restAfterMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 30000
+            },
+            "turnRate": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 100
+            },
+            "turnResponse": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 160
+            },
+            "moveAt": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "lagAt": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 5
+            }
+          }
+        },
+        "view": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "size": {
+              "type": "number",
+              "minimum": 0.00001,
+              "maximum": 100000
+            },
+            "center": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -100000,
+                "maximum": 100000
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "tilt": {
+              "type": "number",
+              "minimum": -89,
+              "maximum": 89
+            }
+          }
+        },
+        "gait": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "$ref": "#/$defs/label"
+            },
+            "minHz": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 24
+            },
+            "maxHz": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 24
+            },
+            "runMinHz": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 24
+            },
+            "runMaxHz": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 24
+            }
+          },
+          "required": [
+            "rule",
+            "minHz",
+            "maxHz",
+            "runMinHz",
+            "runMaxHz"
+          ]
+        },
+        "clips": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "maxProperties": 64,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "clock": {
+                "enum": [
+                  "time",
+                  "stride",
+                  "wheel",
+                  "step"
+                ]
+              },
+              "blendMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2000
+              },
+              "holdAtMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30000
+              },
+              "lockRadius": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4000
+              },
+              "entryYaw": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 180
+              },
+              "springGain": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 10
+              },
+              "wheelBase": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 60
+              },
+              "wheelGain": {
+                "type": "number",
+                "minimum": -60,
+                "maximum": 60
+              },
+              "wheelLimit": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 100
+              },
+              "strideSync": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "nodes": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/name"
+                    },
+                    "minItems": 1,
+                    "maxItems": 512,
+                    "uniqueItems": true
+                  },
+                  "periodMs": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 30000
+                  },
+                  "untilMs": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 30000
+                  }
+                },
+                "required": [
+                  "nodes",
+                  "periodMs"
+                ]
+              }
+            }
+          }
+        },
+        "springs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/name"
+                },
+                "minItems": 1,
+                "maxItems": 128,
+                "uniqueItems": true
+              },
+              "clips": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/name"
+                },
+                "minItems": 1,
+                "maxItems": 128,
+                "uniqueItems": true
+              },
+              "response": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 160
+              },
+              "damping": {
+                "type": "number",
+                "minimum": 0.05,
+                "maximum": 4
+              },
+              "limit": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 180
+              },
+              "channels": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "rotation",
+                    "translation",
+                    "scale"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 3,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "nodes",
+              "response",
+              "damping"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "drivers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/name"
+                },
+                "minItems": 1,
+                "maxItems": 128,
+                "uniqueItems": true
+              },
+              "clips": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/name"
+                },
+                "minItems": 1,
+                "maxItems": 128,
+                "uniqueItems": true
+              },
+              "source": {
+                "enum": [
+                  "turn",
+                  "acceleration",
+                  "push",
+                  "brake",
+                  "speed",
+                  "lookX",
+                  "lookY",
+                  "view",
+                  "side",
+                  "wave",
+                  "stride",
+                  "constant"
+                ]
+              },
+              "rotate": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -720,
+                  "maximum": 720
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "translate": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -1000,
+                  "maximum": 1000
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "scale": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -4,
+                  "maximum": 4
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "gain": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100
+              },
+              "phase": {
+                "type": "number",
+                "minimum": -360,
+                "maximum": 360
+              },
+              "frequency": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 60
+              }
+            },
+            "required": [
+              "nodes",
+              "source"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "rotate"
+                ]
+              },
+              {
+                "required": [
+                  "translate"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              }
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 128
+        }
+      },
+      "minProperties": 1
+    },
     "name": {
       "type": "string",
       "minLength": 1,
@@ -268,6 +742,71 @@
       "type": "number",
       "minimum": 0,
       "maximum": 1
+    },
+    "clipOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hint": {
+          "$ref": "#/$defs/label"
+        },
+        "interrupt": {
+          "enum": [
+            "input",
+            "move",
+            "chase"
+          ]
+        },
+        "bones": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          },
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "sound": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 55,
+                "maximum": 2400
+              },
+              "minItems": 1,
+              "maxItems": 8
+            },
+            "noteMs": {
+              "type": "integer",
+              "minimum": 25,
+              "maximum": 220
+            },
+            "delayMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "gain": {
+              "$ref": "#/$defs/ratio"
+            },
+            "wave": {
+              "enum": [
+                "sine",
+                "triangle"
+              ]
+            }
+          },
+          "required": [
+            "notes",
+            "noteMs"
+          ]
+        }
+      },
+      "minProperties": 1
     },
     "orbit": {
       "type": "object",
@@ -355,7 +894,10 @@
                 "motion",
                 "scroll",
                 "chasing",
-                "freeChase"
+                "freeChase",
+                "scrolling",
+                "gentleShake",
+                "strongShake"
               ]
             }
           },
@@ -416,6 +958,7 @@
                 "speed",
                 "acceleration",
                 "direction",
+                "turnAngle",
                 "distance",
                 "radiusRatio",
                 "offsetX",
@@ -707,6 +1250,36 @@
               "type": "number",
               "minimum": 1,
               "maximum": 4
+            },
+            "walk": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "clip": {
+                  "$ref": "#/$defs/name"
+                },
+                "length": {
+                  "type": "number",
+                  "minimum": 0.05,
+                  "maximum": 20
+                },
+                "runAt": {
+                  "type": "number",
+                  "minimum": 0.05,
+                  "maximum": 20
+                },
+                "walkAt": {
+                  "type": "number",
+                  "minimum": 0.05,
+                  "maximum": 20
+                }
+              },
+              "required": [
+                "clip",
+                "length",
+                "runAt",
+                "walkAt"
+              ]
             }
           },
           "required": [

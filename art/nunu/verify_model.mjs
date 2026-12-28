@@ -3,20 +3,23 @@ import {readFile} from 'node:fs/promises';
 import {strict as assert} from 'node:assert';
 import Ajv from '../../review/node_modules/ajv/dist/2020.js';
 import {schema} from '../../review/schema.mjs';
-import {inspect,checkWork} from '../../review/contract.mjs';
+import {inspect,checkWork,checkLayers} from '../../review/contract.mjs';
 import {Matrix4,Vector3,Quaternion} from '../../review/node_modules/three/build/three.module.js';
-import {createPlayer} from '../../review/behavior.mjs';
+import {createPlayer,followDistance} from '../../review/behavior.mjs';
 import {createOrbitTracker} from '../../review/orbit.mjs';
 import {fileURLToPath} from 'node:url';
 process.chdir(fileURLToPath(new URL('.',import.meta.url)));
 
 const folder=process.argv.includes('--compact')?'../../examples/nunu-desktop':'../../examples/nunu';
 const data=await readFile(folder+'/model.glb');
-const {names,issues}=await inspect(data);
+const {names,issues,bones}=await inspect(data);
 assert.equal(issues.numWarnings,0);
-assert.deepEqual(names,['idle','follow','pat','wave','lucky','dizzy','doze','fall','punchLeft','punchRight']);
+assert.deepEqual(names,['idle','follow','pat','wave','lucky','dizzy','doze','fall','punchLeft','punchRight',
+  'walk','brake','turn','polish','stash','stretch','wake']);
 const work=checkWork(JSON.parse(await readFile(folder+'/manifest.json','utf8')),names,new Ajv().compile(schema));
-assert.deepEqual(new Set([...Object.values(work.events),...work.rules.map(rule=>rule.clip)]),new Set(names));
+checkLayers(work,bones);
+assert.deepEqual(new Set([...Object.values(work.events),
+  ...work.rules.flatMap(rule=>[rule.clip,rule.stride?.walk?.clip]).filter(Boolean)]),new Set(names));
 const g=JSON.parse(data.subarray(20,20+data.readUInt32LE(12)));
 assert.equal(g.skins.length,1);
 assert.equal(g.scenes[g.scene].name,'Kotone Nunu');
@@ -57,8 +60,8 @@ const max=(a,n,i)=>{
   return Math.max(...values.filter((v,j)=>j%d===i));
 };
 for(const clip of names){
-  assert.equal(max(clip,'Coin.scale',0)>.8,clip==='lucky');
-  assert.equal(max(clip,'Gleam.L.scale',0)>.8,clip==='lucky');
+  assert.equal(max(clip,'Coin.scale',0)>.8,['lucky','polish','stash'].includes(clip));
+  assert.equal(max(clip,'Gleam.L.scale',0)>.8,['lucky','polish'].includes(clip));
 }
 const m=clipByName.get('idle');
 for(const [name,clip] of [['Swirl','dizzy'],['Happy','pat'],['Rest','doze'],['Rest','fall']]){
@@ -77,6 +80,12 @@ for(const [frame,lead,back] of [[3,'L','R'],[10,'R','L']]){
   assert(z('Sleeve.'+back)-z('Sleeve.'+lead)>.005);
 }
 assert.equal(clipByName.get('follow').get('Root.translation').keys.length,15);
+for(const [frame,lead,back] of [[6,'L','R'],[18,'R','L']]){
+  const z=name=>keyAt('walk',name+'.translation',frame,2);
+  assert(z('Foot.'+lead)-z('Foot.'+back)>.014);
+  assert(z('Sleeve.'+back)>z('Sleeve.'+lead));
+}
+assert(max('stash','Coin.translation',0)>.04);
 assert.equal(clipByName.get('fall').get('Root.rotation').keys.length,67);
 const pitch=(frame,joint='Root')=>2*Math.asin(keyAt('fall',joint+'.rotation',frame,0))*180/Math.PI;
 assert.equal(work.rules.find(r=>r.clip==='fall').facing,'heading');
@@ -128,6 +137,29 @@ for(const [name,hand,other,sign] of [['punchLeft','Mitt.L','Mitt.R',1],['punchRi
     assert(pose(name,f)[hand].distanceTo(opposite)<.00001);
   }
 }
+// A support foot moves backwards by exactly the projected screen travel.
+// Check both directions using the real exported joint transforms and mesh
+// height. Only compare the authored contact intervals, not the aerial phase.
+const stride=work.rules.find(r=>r.stride).stride;
+const bounds=g.meshes.flatMap(m=>m.primitives.map(p=>g.accessors[p.attributes.POSITION]));
+const height=Math.max(...bounds.map(b=>b.max[1]))-Math.min(...bounds.map(b=>b.min[1]));
+for(const [name,cycle,half,length] of [['walk',24,6,stride.walk.length],['follow',14,1,stride.length]]){
+  let worst=0;
+  for(const sign of [-1,1])for(const side of ['R','L']){
+    const support=side==='R'?0:cycle/2;
+    const foot='Foot.'+side;
+    const mid=pose(name,support)[foot];
+    for(let step=-half;step<=half;step++){
+      const point=pose(name,(support+step+cycle)%cycle)[foot];
+      const dx=Math.cos(.94)*(point.x-mid.x)+sign*Math.sin(.94)*(point.z-mid.z);
+      worst=Math.max(worst,Math.abs(dx/height+sign*step/cycle*length)*96);
+      assert(Math.abs(point.y-mid.y)<.00003,'foot height '+name);
+    }
+    assert(pose(name,(support+cycle/2)%cycle)[foot].y>mid.y+.003,'swing foot must lift');
+  }
+  console.log(name,'projected contact drift at size 96',worst.toFixed(4),'DIP');
+  assert(worst<.12);
+}
 // Exercise this exact work in the shared player at small and large scales.
 const durations=new Map(g.animations.map(a=>[a.name,g.accessors[a.samplers[0].input].max[0]*1000]));
 for(const size of [48,96,192]){
@@ -157,7 +189,10 @@ for(const size of [48,96,192]){
   p.input('leftDown',t+1,sample(.5,.5));
   p.input('motion',t+30,sample(.95,.5));
   p.input('leftUp',t+40,sample(.95,.5));
-  assert.deepEqual(p.inspect().log.map(play=>play.clip),.45*size>work.position.distance?['follow']:[],
+  const target=sample(.95,.5);
+  target.target.center=p.travel(t+50,target.target.center,target.point,{width:size,height:size},10,size);
+  p.tick(t+50,target);
+  assert.deepEqual(p.inspect().log.map(play=>play.clip),.45*size>followDistance(work.position,size)?['follow']:[],
     'a drag may start a chase but must never count as a click');
 }
 for(const sign of [-1,1]){
@@ -175,4 +210,4 @@ const prims=g.meshes.flatMap(m=>m.primitives);
 const triangles=prims.reduce((n,m)=>n+g.accessors[m.indices].count/3,0);
 const vertices=prims.reduce((n,m)=>n+g.accessors[m.attributes.POSITION].count,0);
 console.log({vertices,triangles,bytes:data.length,actions:names.length,bones:g.skins[0].joints.length});
-console.log('All ten clips close cleanly. Both fists and region clicks passed. Event bindings, expression switches and both 720° gestures passed.');
+console.log('All clips close cleanly. Gaits, fists, regions, expression switches and both 720° gestures passed.');

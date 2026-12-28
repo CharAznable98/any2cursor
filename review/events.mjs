@@ -12,11 +12,12 @@ export const groups=[
 export const titles=Object.assign({},...groups.map(group=>group.items));
 export const events=Object.keys(titles);
 export const loops=new Set(['idle','move','inactive','drag']);
-export const signals={...titles,motion:'每次移动采样',scroll:'每次滚动采样',chasing:'追赶中',freeChase:'无按键移动后追赶'};
-export const continuous=new Set([...loops,'chasing','freeChase']);
+export const signals={...titles,motion:'每次移动采样',scroll:'每次滚动采样',chasing:'追赶中',freeChase:'无按键移动后追赶',
+  scrolling:'持续滚动',gentleShake:'轻摇',strongShake:'快速摇晃'};
+export const continuous=new Set([...loops,'chasing','freeChase','scrolling']);
 export const buttons={left:'左键',right:'右键',middle:'中键'};
 export const metrics={
-  speed:'移动速度 · DIP/s', acceleration:'加速度 · DIP/s²', direction:'方向 · °',
+  speed:'移动速度 · DIP/s', acceleration:'加速度 · DIP/s²', direction:'方向 · °',turnAngle:'指针转角 · °',
   distance:'模型距离 · DIP', radiusRatio:'距离 ÷ 模型半径',offsetX:'相对模型 X · DIP',offsetY:'相对模型 Y · DIP',
   chaseLag:'超出停距 · DIP',chaseTravel:'本次追赶路程 · DIP',actorSpeed:'角色速度 · DIP/s',
   x:'指针 X · DIP',y:'指针 Y · DIP',dx:'水平位移 · DIP',dy:'垂直位移 · DIP',

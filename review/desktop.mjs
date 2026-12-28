@@ -62,7 +62,7 @@ export function makeSession(player,position,home,radius,startMs,origin){
     pointer=point(e.point);
     if(position.mode!=='fixed'&&!same(screen,pointerScreen)){
       screen=pointerScreen;
-      center=position.clearance?initialPoint(position,screen,pointer,radius):point(pointer);
+      center=position.clearance&&player.trailYaw===undefined?initialPoint(position,screen,pointer,radius):point(pointer);
       lastFrame=e.atMs;yaw=0;
     }else if(position.mode==='fixed'&&screen.id===pointerScreen.id&&!same(screen,pointerScreen)){
       screen=pointerScreen;center=initial();
@@ -76,7 +76,7 @@ export function makeSession(player,position,home,radius,startMs,origin){
     if(pointer)center=player.travel(at,center,pointer,screen,elapsed,2*radius);
     lastFrame=clock=at;
     const playback=player.tick(at,{point:pointer??undefined,target:target()});
-    yaw=nextYaw(yaw,playback,center,same(pointerScreen,screen)?pointer:null,elapsed);
+    yaw=player.trailYaw??nextYaw(yaw,playback,center,same(pointerScreen,screen)?pointer:null,elapsed);
     return {display:display(screen),center:point(center),playback:{...playback},yaw};
   }
   function relocate(d,at){

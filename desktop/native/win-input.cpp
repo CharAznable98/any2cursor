@@ -9,6 +9,19 @@ static ULONGLONG ping;
 static char request,partial[128];
 static unsigned used;
 static bool ready,mayOwn,limited;
+static DWORD mouseAt,overlayAt,previousInput;
+// Moving the overlay can refresh the system input clock even when the
+// physical pointer has stopped. Do not interpret that as typing.
+void overlay_moved(void){overlayAt=GetTickCount();}
+// LASTINPUTINFO exposes only a time. Infer typing conservatively when that
+// time advances without pointer activity. Never install a keyboard hook.
+bool recently_typing(void){
+    LASTINPUTINFO input={sizeof input,0};
+    if(!GetLastInputInfo(&input))return false;
+    bool hint=typing_hint(GetTickCount(),input.dwTime,previousInput,mouseAt,overlayAt);
+    previousInput=input.dwTime;
+    return hint;
+}
 
 static void release(HANDLE &h){if(h){CloseHandle(h);h=nullptr;}}
 static bool write_command(char value){
@@ -58,6 +71,7 @@ static bool open_child(){
     return child!=nullptr;
 }
 void start_input(char style){
+    previousInput=overlayAt=mouseAt=GetTickCount();
     request=style;
     if(!child&&!open_child()){failure();return;}
     limited=false;
@@ -67,6 +81,10 @@ void start_input(char style){
     }
 }
 static bool handle(const char *line,char *packet,size_t capacity,size_t &pos){
+    if(!strcmp(line,"activity")){
+        mouseAt=GetTickCount();
+        return true;
+    }
     if(!strcmp(line,"ready")){
         ready=true;
         send_text(PANEL,"input ready");
@@ -86,7 +104,8 @@ static bool handle(const char *line,char *packet,size_t capacity,size_t &pos){
 }
 void pump_input(void){
     ULONGLONG now=GetTickCount64();
-    if(!can_tick((double)now))return;
+    const double at=frame_time_ms();
+    if(!can_tick(at))return;
     if(child&&(WaitForSingleObject(child,0)!=WAIT_TIMEOUT||
        (now-ping>=600&&!write_command('P'))))failure();
     if(now-ping>=600)ping=now;
@@ -94,6 +113,7 @@ void pump_input(void){
     if(!GetCursorPos(&p))return;
     static char packet[65536+256];
     size_t pos=(size_t)snprintf(packet,sizeof packet,"tick %ld %ld\n",p.x,p.y);
+    const size_t header=pos;
     if(!limited&&samples){
         DWORD n=0;
         if(!PeekNamedPipe(samples,nullptr,0,nullptr,&n,nullptr)){failure();return;}
@@ -112,5 +132,9 @@ void pump_input(void){
             }
         }
     }
-    tick_sent((double)now,packet);
+    static POINT prior;
+    const bool events=pos>header;
+    if(events||p.x!=prior.x||p.y!=prior.y)mouseAt=GetTickCount();
+    prior=p;
+    if(!skip_unchanged(at,p.x,p.y,events))tick_sent(at,packet);
 }

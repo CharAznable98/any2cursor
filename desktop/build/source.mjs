@@ -3,25 +3,22 @@
 import {mkdir,readFile,readdir,rename,rm} from 'node:fs/promises';
 import {createWriteStream} from 'node:fs';
 import {pipeline} from 'node:stream/promises';
-import {join,resolve} from 'node:path';
+import {join,posix,resolve} from 'node:path';
 import {ZipFile} from 'yazl';
 import {root} from './targets.mjs';
 import {randomUUID} from 'node:crypto';
 
 const project=resolve(root,'..');
-const files=['LICENSE','BUILD.md','spec/manifest.schema.json','spec/ports.ts','desktop/package.json','desktop/package-lock.json',
-  'desktop/.gitignore','desktop/README.md','review/package-lock.json','review/.gitignore'];
-for(const sub of ['assets','build','native','src','ui','tests']){
+const files=['LICENSE','BUILD.md','spec/manifest.schema.json','spec/ports.ts','spec/event-traces.json',
+  'desktop/package-lock.json','desktop/Cargo.toml','desktop/Cargo.lock','desktop/.gitignore','desktop/README.md',
+  'desktop/tests/import.rs','desktop/tests/shell.c','desktop/tests/build.test.mjs','desktop/tests/windows-cursor.c'];
+for(const sub of ['assets','build','native','src','examples']){
   for(const file of (await readdir(join(root,sub))).sort()){
-    if(/\.(?:c|cpp|m|h|mjs|cjs|py|svg|txt|html|css|md)$/.test(file))files.push('desktop/'+sub+'/'+file);
+    if(/\.(?:c|cpp|m|h|mjs|svg|txt|md|rs|metal|hlsl|inc)$/.test(file))files.push('desktop/'+sub+'/'+file);
   }
 }
-for(const name of ['animation','author','behavior','build','contract','desktop','events','example','files','manifest',
-  'orbit','region','rules','schema','script','sdk','software','studio','ui','work','write-schema',
-  'animation.test','rules.test','software.test','validation.test'])files.push('review/'+name+'.mjs');
-files.push('review/host-example.mts','review/index.html','review/studio.css');
 for(const name of (await readdir(join(project,'docs'))).sort()){
-  if(/^\d+-[\w-]+\.md$/.test(name)||name==='welcome.png')files.push('docs/'+name);
+  if(/^\d+-[\w-]+\.md$/.test(name)||['welcome.png','library.png','region.png'].includes(name))files.push('docs/'+name);
 }
 const output=join(root,'release/Any2Cursor-Core-Source.zip');
 await mkdir(join(root,'release'),{recursive:true});
@@ -29,12 +26,23 @@ const temp=output+'.'+randomUUID()+'.tmp';
 const zip=new ZipFile();
 const options={mtime:new Date(2000,0,1),forceDosTimestamp:true,mode:0o100644,compressionLevel:6};
 function add(path,bytes){zip.addBuffer(bytes,'Any2Cursor/'+path,options);}
-for(const file of files)add(file,await readFile(join(project,file)));
-// Keep the exact dependency versions. Demo HTML and sample generators are
-// available separately in the full development checkout.
-const pkg=JSON.parse(await readFile(join(project,'review/package.json')));
-pkg.scripts={build:'node build.mjs --desktop --engine',test:pkg.scripts.test,schema:pkg.scripts.schema};
-add('review/package.json',Buffer.from(JSON.stringify(pkg,null,2)+'\n'));
+// Keep links to the standalone sources local. The SDK and examples are only
+// shipped in the complete repository, so point readers at their upstream paths.
+const bundled=new Set([...files,'desktop/package.json','README.md']);
+for(const file of files){
+  const contents=await readFile(join(project,file));
+  if(!file.endsWith('.md')){add(file,contents);continue;}
+  const markdown=contents.toString('utf8').replace(/\]\((\.\.\/[^#)\s]+)(#[^)]*)?\)/g,(match,path,anchor='')=>{
+    const target=posix.join(posix.dirname(file),path);
+    if(bundled.has(target)||target.startsWith('../'))return match;
+    return '](https://github.com/CharAznable98/any2cursor/blob/main/'+target+anchor+')';
+  });
+  add(file,Buffer.from(markdown));
+}
+// The comparison replays use the separate web SDK and demo models.
+const pkg=JSON.parse(await readFile(join(root,'package.json')));
+delete pkg.scripts.integration;
+add('desktop/package.json',Buffer.from(JSON.stringify(pkg,null,2)+'\n'));
 add('README.md',await readFile(join(root,'build/source-readme.md')));
 try{
   const done=pipeline(zip.outputStream,createWriteStream(temp,{flags:'wx'}));

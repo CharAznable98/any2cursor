@@ -41,12 +41,18 @@ jobs:
           fi
           echo "tag=$version" >> "$GITHUB_OUTPUT"
           echo "Any2Cursor $version" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install Rust and the desktop standard libraries
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustup target add x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm x86_64-apple-darwin aarch64-apple-darwin
       - name: Check application and release tools
         run: |
           npm ci --ignore-scripts --no-audit --prefix review
           npm ci --ignore-scripts --no-audit --prefix desktop
           npm test --prefix review
           npm test --prefix desktop
+          npm run integration --prefix desktop
           node --test scripts/release/*.test.mjs
       - name: Download and verify build tools
         run: bash scripts/release/toolchain.sh "$RUNNER_TEMP/any2cursor"

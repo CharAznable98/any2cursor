@@ -2,6 +2,7 @@
 import {createOrbitTracker} from './orbit.mjs';
 import {recognitionDefaults,defaults} from './events.mjs';
 import {compileProgram} from './rules.mjs';
+import {followMotion,shakeDetector,cadence,rollRate} from './motion.mjs';
 export {events} from './events.mjs';
 export const {stopAfterMs,inactiveAfterMs,wheelGapMs,doubleClickMs,longPressMs,dragDistance}=recognitionDefaults;
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -22,6 +23,10 @@ export function createPlayer(source,durations,startMs=0) {
   const history=new Map();
   let program=compileProgram(work,history);
   const {needs}=program;
+  const options=clip=>work.motion?.clips?.[clip];
+  const makeShake=()=>needs.has('gentleShake')||needs.has('strongShake')?shakeDetector(settings.shake):null;
+  let follower=followMotion(work.position,work.motion?.follow),shake=makeShake(),cycle=cadence(work);
+  let lastTop,frameAt=startMs,clockSec=0,scrollAt=-Infinity,scrollDelta=0,roll=0;
   const dragEnabled=['dragStart','drag','dragEnd'].some(e=>needs.has(e));
   const trackLeft=dragEnabled||['leftUp','leftClick','leftDoubleClick','leftLongPress'].some(e=>needs.has(e));
   const trackers=program.orbitSpecs.map(({event,options})=>({event,tracker:createOrbitTracker(options)}));
@@ -34,6 +39,7 @@ export function createPlayer(source,durations,startMs=0) {
   let state=work.initialState??defaults.initialState,stateSince=startMs;
   let moveSince=startMs,followSince=null,lastTravel=-Infinity,lastPoint,dx=0,dy=0,speed=0,acceleration=0,vx=0,vy=0,direction;
   let actorSpeed=0,smoothedSpeed=0,chaseTravel=0,phaseAt=startMs;
+  let gait,turnAngle,stepLength=0;
   let nextRuleDue=Infinity,lastRule=null,metrics={};
   const log=[];
   function updateSpatial(at,sample){
@@ -46,7 +52,8 @@ export function createPlayer(source,durations,startMs=0) {
     // A slow pointer can move less than one frame's travel budget. Its last
     // step still counts as running even if we have already caught up.
     const canFollow=work.position?.mode==='follow'&&target?.center&&!active?.playback.holdPosition;
-    following=canFollow&&(lastTravel===at||distance(point,target.center)>followDistance(work.position,target.size)+1e-6);
+    following=canFollow&&(follower?follower.walking:
+      lastTravel===at||distance(point,target.center)>followDistance(work.position,target.size)+1e-6);
     // Integer mouse positions often repeat for several frames. Bridge only
     // *actual* steps while the pointer is moving. A stationary frame cannot
     // start a stride, extend the deadline or count towards a freeChase hold.
@@ -57,7 +64,7 @@ export function createPlayer(source,durations,startMs=0) {
   function resetMotion(){
     moving=false;
     speed=acceleration=dx=dy=vx=vy=0;
-    direction=lastPoint=undefined;
+    turnAngle=direction=lastPoint=undefined;
   }
   function playbackFor(rule,loop,startedMs){
     const play={event:rule.id,clip:rule.clip,loop,startedMs};
@@ -71,6 +78,7 @@ export function createPlayer(source,durations,startMs=0) {
   }
   function motion(at){
     if(!moving)moveSince=at;
+    turnAngle=undefined;
     const interval=(at-lastMove)/1000;
     if(lastPoint&&interval>0){
       dx=point.x-lastPoint.x;dy=point.y-lastPoint.y;
@@ -78,13 +86,16 @@ export function createPlayer(source,durations,startMs=0) {
       const value=Math.hypot(vx,vy);
       acceleration=(value-speed)/interval;
       speed=value;
+      const before=direction;
       direction=speed?(360+Math.atan2(dy,dx)*180/Math.PI)%360:undefined;
+      if(before!==undefined&&direction!==undefined)turnAngle=Math.abs((direction-before+540)%360-180);
     }
     moving=true;
     lastPoint=point;lastMove=at;
   }
   function evaluate(at,pulses=[],wheelY=0){
     const events=new Set(pulses);
+    if(events.has('scroll')||at-scrollAt<wheelGapMs)events.add('scrolling');
     if(moving)events.add('move');
     if(press?.dragging)events.add('drag');
     if(sleeping)events.add('inactive');
@@ -96,7 +107,7 @@ export function createPlayer(source,durations,startMs=0) {
     const d=hasPoint&&target?.center?distance(point,target.center):undefined;
     const tracking=d!==undefined&&work.position?.mode==='follow';
     const lag=tracking?d-followDistance(work.position,target.size):undefined;
-    metrics={x:hasPoint?point.x:undefined,y:hasPoint?point.y:undefined,dx,dy,speed,acceleration,velocityX:vx,velocityY:vy,direction,
+    metrics={x:hasPoint?point.x:undefined,y:hasPoint?point.y:undefined,dx,dy,speed,acceleration,velocityX:vx,velocityY:vy,direction,turnAngle,
       distance:d,radiusRatio:d!==undefined&&target.radius>0?d/target.radius:undefined,
       chaseLag:tracking?(lag>1e-6?lag:0):undefined,
       chaseTravel:tracking?chaseTravel:undefined,actorSpeed:tracking?actorSpeed:undefined,
@@ -115,6 +126,9 @@ export function createPlayer(source,durations,startMs=0) {
     const {item,entered,persistent}=winner;
     const {rule,priority,loop}=item;
     if(active&&(active.priority>priority||(loop&&active.priority===priority))){
+      // The one-shot owns the selected joints. A lower priority loop can
+      // still drive the legs without committing that rule's state change.
+      if(loop&&active.playback.bones)baseId=rule;
       // A level may still be true after the interruption. Never queue stale impulses.
       item.retry=entered&&persistent;
       return;
@@ -136,7 +150,10 @@ export function createPlayer(source,durations,startMs=0) {
       active=null;
       baseId=rule;
     }else if(entered){
-      active={priority,end:at+durations.get(rule.clip),playback:playbackFor(rule,false,at)};
+      const options=work.clipOptions?.[rule.clip];
+      const playback=playbackFor(rule,false,at);
+      if(options?.bones)playback.bones=options.bones;
+      active={priority,end:at+durations.get(rule.clip),playback,interrupt:options?.interrupt};
     }
   }
   function settleClick(pulses){
@@ -145,6 +162,11 @@ export function createPlayer(source,durations,startMs=0) {
   }
   function advance(now){
     if(!Number.isFinite(now)||now<clock)throw new RangeError('Expected a monotonic timestamp');
+    if(active&&held.size){
+      const clip=active.playback.clip;
+      const at=options(clip)?.holdAtMs;
+      if(at!==undefined)active.end+=Math.max(0,now-Math.max(clock,active.end-durations.get(clip)+at));
+    }
     clock=now;
     for(;;){
       const stopAt=moving?lastMove+stopAfterMs:Infinity;
@@ -210,7 +232,10 @@ export function createPlayer(source,durations,startMs=0) {
     sleeping=right=middle=false;
     press=pending=base=baseId=target=followSince=null;
     lastTravel=-Infinity;following=freeMotion=false;
-    actorSpeed=smoothedSpeed=chaseTravel=0;
+    actorSpeed=smoothedSpeed=chaseTravel=stepLength=0;
+    gait=null;
+    follower=followMotion(work.position,work.motion?.follow);cycle=cadence(work);shake=makeShake();
+    lastTop=undefined;frameAt=now;clockSec=roll=scrollDelta=0;scrollAt=-Infinity;
     lastInput=moveSince=now;
     lastMove=lastWheel=-Infinity;
     nextRuleDue=Infinity;
@@ -229,6 +254,7 @@ export function createPlayer(source,durations,startMs=0) {
     orbitOptions(){return program.orbitSpecs.map(spec=>({...spec.options}));},
     usesOrbit(){return Boolean(orbit);},
     usesRegions(){return program.usesRegions;},
+    get trailYaw(){return follower?.yaw;},
     clearOrbit,
     rebase(now){advance(now);cancel(now,true);},
     inspect(){return {state,metrics:{...metrics},lastRule:lastRule&&{...lastRule},log:log.map(x=>({...x})),rules:program.status(clock)};},
@@ -236,6 +262,14 @@ export function createPlayer(source,durations,startMs=0) {
       if(!types.has(type))throw new TypeError('Unknown input');
       advance(now);
       if(type==='cancel'){cancel(now);return;}
+      // A reaction that holds its position can itself prevent 'chasing'
+      // from becoming true. Test the actual pointer before applying the lock.
+      const interrupt=active?.interrupt;
+      if(interrupt==='input'||(type==='motion'&&(interrupt==='move'||
+        (interrupt==='chase'&&work.position?.mode==='follow'&&sample.point&&sample.target?.center&&
+          distance(sample.point,sample.target.center)>followDistance(work.position,sample.target.size??sample.target.radius*2)+1e-6)))){
+        active=null;
+      }
       // A drag, click or wheel event ends the free chase. Releasing a button
       // does not turn a long drag into a new fling. Wait for real movement.
       freeMotion=type==='motion'&&!held.size&&!sample.buttons;
@@ -263,6 +297,7 @@ export function createPlayer(source,durations,startMs=0) {
           if(tracker.move(now,sample.point,target,active?.playback.event===event))pulses.push(event);
         }
       }else if(type==='wheel'){
+        scrollAt=now;scrollDelta=sample.wheelY??0;
         pulses.push('scroll');
         const dir=sample.wheelY<0?'wheelUp':sample.wheelY>0?'wheelDown':'wheel';
         const event=needs.has(dir)?dir:'wheel';
@@ -288,11 +323,15 @@ export function createPlayer(source,durations,startMs=0) {
       advance(now);
       if(work.position.mode!=='follow')return step(work.position,center,pointer,viewport,dtMs);
       if(active?.playback.holdPosition){
-        actorSpeed=smoothedSpeed=chaseTravel=0;
+        follower?.stop();
+        actorSpeed=smoothedSpeed=chaseTravel=stepLength=0;
         return {...center};
       }
-      const next=step(work.position,center,pointer,viewport,dtMs,size);
+      const next=follower?follower.step(center,pointer,size,dtMs,followDistance(work.position,size),
+        held.has('left'),now-lastInput,options(active?.playback.clip)?.lockRadius):
+        step(work.position,center,pointer,viewport,dtMs,size);
       const moved=distance(center,next);
+      stepLength+=moved;
       if(moved>1e-6){
         lastTravel=now;
         chaseTravel+=moved;
@@ -306,29 +345,101 @@ export function createPlayer(source,durations,startMs=0) {
     tick(now,sample){
       advance(now);
       updateSpatial(now,sample);
-      evaluate(now);
-      if(active){base=null;return active.playback;}
-      const rule=baseId??{id:'idle',clip:work.events.idle};
+      const dt=now-frameAt,seconds=Math.min(200,dt)/1000;
+      frameAt=now;clockSec+=seconds;
+      const signal=hasPoint&&shake?.(now,point,dt,held.has('left'));
+      evaluate(now,signal?[signal]:[]);
+      cycle?.advance(baseId?.id,actorSpeed/(target?.size||1),seconds);
+      const enter=play=>{
+        const changed=lastTop?.clip!==play.clip||lastTop?.startedMs!==play.startedMs;
+        lastTop=play;
+        const yaw=options(play.clip)?.entryYaw;
+        if(changed&&yaw!==undefined)follower?.face(yaw);
+      };
+      let overlay=active?.playback;
+      if(overlay){
+        const cfg=options(overlay.clip);
+        if(cfg?.holdAtMs!==undefined||cfg?.clock==='step'){
+          const length=durations.get(overlay.clip);
+          let elapsed=Math.max(0,now+length-active.end);
+          if(cfg.clock==='step'&&!overlay.bones&&!(held.size&&elapsed>=cfg.holdAtMs))elapsed+=seconds*1000;
+          overlay={...overlay,elapsedMs:Math.min(elapsed,length)};
+        }
+        enter(overlay);
+      }
+      if(overlay&&!overlay.bones){base=gait=null;stepLength=0;return overlay;}
+      let rule=baseId??{id:'idle',clip:work.events.idle};
       const previous=base;
-      if(base?.event!==rule.id){
-        // Two rules can name the same looping clip. Keep its phase when
-        // only the winning event (or its facing policy) has changed.
-        base=playbackFor(rule,true,base?.clip===rule.clip?base.startedMs:now);
-      }
       const stride=work.position?.mode==='follow'&&target?.size>0&&rule.stride;
-      const continuing=previous?.clip===base.clip;
-      if(stride||(continuing&&previous.elapsedMs!==undefined)){
-        // Changing speed never restarts a clip. Keep an integrated offset
-        // for renderers reappearing after their window has been hidden.
-        const elapsedMs=continuing?(previous.elapsedMs??phaseAt-previous.startedMs)+(now-phaseAt)*(previous.rate??1):0;
-        const raw=stride?smoothedSpeed*durations.get(rule.clip)/(1000*target.size*stride.length):1;
-        const rate=stride?Math.max(stride.minRate,Math.min(stride.maxRate,Math.round(raw*100)/100)):1;
-        base={...base,rate,elapsedMs};
+      const walk=stride?.walk;
+      if(walk&&cycle?.rule.id===rule.id){
+        if(!cycle.running)rule={...rule,clip:walk.clip};
+        const length=durations.get(rule.clip);
+        base={...playbackFor(rule,true,previous?.event===rule.id?previous.startedMs:now),
+          phase:cycle.phase,rate:cycle.hz*length/1000,elapsedMs:cycle.phase*length};
+      }else if(walk){
+        // Express both thresholds in body lengths per second. Seed a new
+        // pursuit from its first actual step, never from a pointer jump.
+        if(gait?.rule!==rule)gait={rule,running:false,speed:actorSpeed,cycles:0};
+        const dt=Math.max(0,now-phaseAt);
+        gait.speed+=(actorSpeed-gait.speed)*-Math.expm1(-dt/80);
+        const speed=gait.speed/target.size;
+        gait.running=gait.running?speed>walk.walkAt:speed>=walk.runAt;
+        if(!gait.running)rule={...rule,clip:walk.clip};
+        // Both source clips start at the same foot contact. Preserve the
+        // fraction through the cycle, even on a mid-step walk/run switch.
+        // Gradually lengthen the step across the change of gait. An
+        // instantaneous jump to the longer running stride would make the
+        // feet slow down just as the character accelerates.
+        // Leave some room for cadence to increase as the steps lengthen.
+        const full=Math.max(2*walk.runAt,1.25*walk.walkAt*stride.length/walk.length);
+        const mix=Math.max(0,Math.min(1,(speed-walk.walkAt)/(full-walk.walkAt)));
+        const length=target.size*(walk.length+(stride.length-walk.length)*mix);
+        const duration=durations.get(rule.clip);
+        const floor=gait.running&&stepLength?stride.minRate:0;
+        // Clamp the cadence, not an individual pixel. At 120 Hz a 1 DIP
+        // sample can otherwise lose part of a step, even at 30 DIP/s.
+        const raw=gait.speed*duration/(length*1000);
+        const limited=Math.max(floor,Math.min(stride.maxRate,raw));
+        gait.cycles+=stepLength/length*(raw?limited/raw:1);
+        const phase=gait.cycles%1;
+        const start=previous?.event===rule.id&&previous.clip===rule.clip?previous.startedMs:now;
+        base={...playbackFor(rule,true,start),phase,partner:gait.running?walk.clip:gait.rule.clip,
+          partnerWeight:gait.running?1-mix:mix,elapsedMs:gait.cycles*duration,
+          rate:Math.max(floor,Math.min(stride.maxRate,Math.round(limited*100)/100))};
+      }else{
+        gait=null;
+        base=loopPlayback(rule,stride,previous,now);
       }
+      stepLength=0;
       phaseAt=now;
-      return base;
+      const cfg=options(base.clip);
+      if(cfg?.clock==='time')base={...base,elapsedMs:clockSec*1000};
+      if(cfg?.clock==='stride')base={...base,elapsedMs:(cycle?.phase??base.phase??0)*durations.get(base.clip)};
+      if(cfg?.clock==='wheel'){
+        if(base.startedMs===now)roll=0;
+        roll+=seconds*rollRate(cfg,scrollDelta);roll-=Math.floor(roll);
+        base={...base,elapsedMs:roll*durations.get(base.clip)};
+      }
+      if(!overlay)enter(base);
+      return overlay?{...overlay,underlay:base}:base;
     }
   };
+
+  function loopPlayback(rule,stride,previous,now){
+    // Two rules can name the same looping clip. Keep its phase when
+    // only the winning event (or its facing policy) has changed.
+    const continuing=previous?.clip===rule.clip;
+    const reuse=continuing&&previous.event===rule.id;
+    const loop=reuse?previous:playbackFor(rule,true,continuing?previous.startedMs:now);
+    if(!stride&&(!continuing||previous.elapsedMs===undefined))return loop;
+    // Changing speed never restarts a clip. Keep an integrated offset
+    // for renderers reappearing after their window has been hidden.
+    const elapsedMs=continuing?(previous.elapsedMs??phaseAt-previous.startedMs)+(now-phaseAt)*(previous.rate??1):0;
+    const raw=stride?smoothedSpeed*durations.get(rule.clip)/(1000*target.size*stride.length):1;
+    const rate=stride?Math.max(stride.minRate,Math.min(stride.maxRate,Math.round(raw*100)/100)):1;
+    return {...loop,rate,elapsedMs};
+  }
 }
 
 // Smooth an optional, authored turn in radians. Yaw belongs to a framing
@@ -336,7 +447,7 @@ export function createPlayer(source,durations,startMs=0) {
 export function nextYaw(previous,playing,center,pointer,dtMs){
   if(playing.keepHeading)return previous;
   let target=0;
-  if(playing.facePointer&&pointer){
+  if((playing.facePointer||playing.underlay?.facePointer)&&pointer){
     const d=distance(center,pointer);
     if(d>.01)target=.94*(pointer.x-center.x)/d;
   }

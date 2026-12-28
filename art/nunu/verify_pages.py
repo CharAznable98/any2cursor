@@ -30,8 +30,9 @@ def snapshot(page,name):
 def inspect_viewer(browser):
     page=load(browser,build/'Kotone-Nunu.html',960,758)
     page.wait_for_selector('#doll[data-ready=true]')
-    assert page.locator('#motions button').count()==10
     full=root/'examples/nunu'
+    names=list(json.loads((full/'manifest.json').read_text())['clipLabels'])
+    assert page.locator('#motions button').count()==len(names)==17
     snapshot(page,'album')
     for d in (90,180,0):
         button=page.locator(f'[data-angle="{d}"]')
@@ -52,7 +53,7 @@ def inspect_viewer(browser):
         if w==390:snapshot(page,'album-mobile')
     print('Desktop, portrait and landscape layouts OK',flush=True)
     page.set_viewport_size({'width':810,'height':670})
-    for name in ('follow','fall','doze','pat','lucky','wave','dizzy','punchLeft','punchRight','idle'):
+    for name in names[1:]+names[:1]:
         page.locator('#motions button[data-clip="'+name+'"]').evaluate('(b)=>b.click()')
         assert page.locator('#doll').get_attribute('data-clip')==name
     stage=page.locator('#doll')
@@ -77,7 +78,7 @@ def inspect_viewer(browser):
     }""")
     page.wait_for_selector('#doll[data-trigger=orbit]',state='attached')
     active('dizzy')
-    print('Ten animations, face and shirt regions, both punches, middle button and orbit OK',flush=True)
+    print('Seventeen animations, face and shirt regions, both punches, middle button and orbit OK',flush=True)
     page.close()
 
 def inspect_editor(browser):
@@ -85,7 +86,7 @@ def inspect_editor(browser):
     stage=page.locator('#stage.ready')
     stage.wait_for()
     assert page.locator('#name').inner_text()=='琴音努努'
-    assert page.locator('#count').text_content().startswith('10')
+    assert page.locator('#count').text_content().startswith('17')
     assert page.locator('[data-demo=nunu-desktop]').get_attribute('aria-pressed')=='true'
     compact=root/'examples/nunu-desktop'
     assert json.loads(page.locator('#manifest').text_content())==json.loads((compact/'manifest.json').read_text())
@@ -96,6 +97,8 @@ def inspect_editor(browser):
     page.locator('[aria-label=编辑追着跑]').click()
     assert page.locator('#ruleCadence').input_value()=='stride'
     assert float(page.locator('#strideLength').input_value())==1.75
+    assert page.locator('#walkClip').input_value()=='walk'
+    assert float(page.locator('#walkLength').input_value())==.44
     page.locator('#ruleCadence').select_option('')
     assert page.locator('#strideLength').count()==0
     page.keyboard.press('Escape')
@@ -155,7 +158,7 @@ def inspect_editor(browser):
     assert result[0][1]<result[1][1] and result[2][1]<result[3][1],result
     assert page.locator('#manifest').text_content()==before
     # Force sparse rendering. A slow renderer must not stretch the chase
-    # until the 6.5-second sleep timer replaces the expected idle.
+    # until the 6.5-second coin routine replaces the expected idle.
     page.evaluate("""()=>{
         window.originalRAF=window.requestAnimationFrame.bind(window);
         window.requestAnimationFrame=cb=>originalRAF(()=>setTimeout(()=>cb(performance.now()),330));

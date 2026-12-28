@@ -14,16 +14,87 @@ wchar_t folder[PATH_CAPACITY];
 static const wchar_t className[]=L"Any2Cursor.Main";
 static HINSTANCE module;
 static NOTIFYICONDATAW tray;
-static bool registered,loaded,paused,styled,shown,editing,closing,busy;
+static bool registered,loaded,paused,styled,shown,closing;
 static unsigned suspensions;
-static RECT oldPanel,box;
+static RECT box;
 static UINT taskbar;
 static HANDLE timer;
 static volatile LONG queued;
 static bool timed;
+static double deadline;
+static bool saving;
+enum { WATCH=3, TOGGLE=4 };
 
-const char *platform_name(void){return "win32";}
-bool has_tray(void){return registered;}
+static ULONGLONG nextWatch;
+void watch_context(bool on){
+    if(on){nextWatch=GetTickCount64()+200;SetTimer(panel,WATCH,200,nullptr);}
+    else{nextWatch=0;KillTimer(panel,WATCH);}
+}
+// Posted animation frames can starve low-priority WM_TIMER messages. Keep
+// foreground checks responsive under load and also when rendering is paused.
+static void poll_context(void){
+    const ULONGLONG now=GetTickCount64();
+    if(nextWatch&&now>=nextWatch){nextWatch=now+200;refresh_context();}
+}
+bool shortcut(bool on){
+    if(!on){UnregisterHotKey(panel,TOGGLE);return true;}
+    return RegisterHotKey(panel,TOGGLE,MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_NOREPEAT,'A')!=0;
+}
+static bool excluded_app(DWORD pid,const char *list){
+    if(!*list)return false;
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+    if(!process)return false;
+    wchar_t path[PATH_CAPACITY];
+    DWORD n=PATH_CAPACITY;
+    bool ok=QueryFullProcessImageNameW(process,0,path,&n)!=0;
+    CloseHandle(process);
+    if(!ok)return false;
+    const wchar_t *leaf=wcsrchr(path,L'\\');
+    leaf=leaf?leaf+1:path;
+    while(*list){
+        size_t length=strcspn(list,"|");
+        wchar_t name[256];
+        int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,list,(int)length,name,256);
+        if(count>0&&CompareStringOrdinal(name,count,leaf,-1,TRUE)==CSTR_EQUAL)return true;
+        list+=length;
+        if(*list)list++;
+    }
+    return false;
+}
+static bool fullscreen(HWND window){
+    if(!IsWindowVisible(window)||IsIconic(window)||window==GetShellWindow()||window==GetDesktopWindow())return false;
+    wchar_t name[128]={};
+    GetClassNameW(window,name,128);
+    if(!wcscmp(name,L"Progman")||!wcscmp(name,L"WorkerW")||!wcscmp(name,L"Shell_TrayWnd"))return false;
+    // Client area, not the outer frame of a maximized, captioned window.
+    MONITORINFO monitor={};
+    monitor.cbSize=sizeof monitor;
+    RECT rect;
+    POINT origin={};
+    if(!GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor)||
+        !GetClientRect(window,&rect)||!ClientToScreen(window,&origin))return false;
+    const RECT &screen=monitor.rcMonitor;
+    return origin.x<=screen.left&&origin.y<=screen.top&&origin.x+rect.right>=screen.right&&
+           origin.y+rect.bottom>=screen.bottom;
+}
+enum Context desktop_context(unsigned flags,const char *excluded){
+    HWND front=GetForegroundWindow();
+    DWORD pid=0;
+    if(!front||!GetWindowThreadProcessId(front,&pid)||pid==GetCurrentProcessId())return CLEAR;
+    if(excluded_app(pid,excluded))return EXCLUDED;
+    if((flags&PAUSE_FULLSCREEN)&&fullscreen(front))return FULL_SCREEN;
+    if(flags&AVOID_MENU){
+        GUITHREADINFO info={};
+        info.cbSize=sizeof info;
+        if(GetGUIThreadInfo(0,&info)&&(info.flags&(GUI_INMENUMODE|GUI_POPUPMENUMODE|GUI_SYSTEMMENUMODE)))return MENU_BUSY;
+        CURSORINFO cursor={};
+        cursor.cbSize=sizeof cursor;
+        if(GetCursorInfo(&cursor)&&cursor.hCursor==LoadCursorW(nullptr,IDC_IBEAM)&&
+           (GetAsyncKeyState(VK_LBUTTON)&0x8000))return MENU_BUSY;
+    }
+    return (flags&AVOID_TYPING)&&recently_typing()?TYPING:CLEAR;
+}
+
 void menu_state(bool work,bool pause,bool style){loaded=work;paused=pause;styled=style;}
 struct Layout {char *data;size_t n,pos;};
 static BOOL CALLBACK monitor(HMONITOR screen,HDC,LPRECT rect,LPARAM arg){
@@ -34,7 +105,7 @@ static BOOL CALLBACK monitor(HMONITOR screen,HDC,LPRECT rect,LPARAM arg){
     MONITORINFOEXW info={};
     info.cbSize=sizeof info;
     // Hash the device name for stable selection, without exposing its
-    // identifying text to the browser or persistently recording geometry.
+    // display name or persistently recording geometry.
     unsigned id=2166136261u;
     if(GetMonitorInfoW(screen,&info)){
         for(const wchar_t *p=info.szDevice;*p;p++)id=(id^*p)*16777619u;
@@ -55,16 +126,21 @@ static bool covered(){
     if(inDialog)return true;
     if(GetForegroundWindow()!=panel||!IsWindowVisible(panel)||IsIconic(panel))return false;
     RECT p,part;
-    return GetWindowRect(panel,&p)&&IntersectRect(&part,&p,&box);
+    POINT cursor;
+    return GetWindowRect(panel,&p)&&(IntersectRect(&part,&p,&box)||
+        (GetCursorPos(&cursor)&&PtInRect(&p,cursor)));
 }
 static void render(bool changed){
     if(!actor)return;
-    bool visible=is_running()&&box.right>box.left&&!covered();
+    const bool blocked=is_running()&&covered();
+    actor_covered(blocked);
+    bool visible=is_running()&&box.right>box.left&&!blocked;
     if(!visible){
         if(shown)ShowWindow(actor,SW_HIDE);
     }else if(!shown||changed){
         SetWindowPos(actor,HWND_TOPMOST,box.left,box.top,box.right-box.left,box.bottom-box.top,
             SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_SHOWWINDOW|SWP_NOSENDCHANGING);
+        overlay_moved();
     }
     shown=visible;
 }
@@ -72,13 +148,33 @@ void move_actor(int x,int y,int w,int h){
     box={x,y,x+w,y+h};render(true);
 }
 static void WINAPI next_frame(void*,BOOLEAN){
-    if(!InterlockedExchange(&queued,1))PostMessageW(panel,NEXT_FRAME,0,0);
+    if(!InterlockedExchange(&queued,1)&&!PostMessageW(panel,NEXT_FRAME,0,0))
+        InterlockedExchange(&queued,0);
+}
+// Round against a monotonic deadline at the selected rate. The periodic interval
+// also wakes the pump after a delayed message or an OS modal loop.
+static void schedule_frame(void){
+    if(!timer||saving)return;
+    const double now=frame_time_ms(),period=1000.0/actor_hz();
+    if(now-deadline>=period||deadline>now+period)deadline=now;
+    deadline+=period;
+    const double delay=deadline-now;
+    ChangeTimerQueueTimer(nullptr,timer,(DWORD)(delay<1?1:delay+0.5),32);
 }
 void run_actor(char style){
     start_input(style);
     if(timer)return;
+    deadline=0;saving=false;
     timed=timeBeginPeriod(1)==TIMERR_NOERROR;
-    if(!CreateTimerQueueTimer(&timer,nullptr,next_frame,nullptr,0,16,WT_EXECUTEDEFAULT))actor_failed();
+    if(!CreateTimerQueueTimer(&timer,nullptr,next_frame,nullptr,0,32,WT_EXECUTEDEFAULT))actor_failed();
+}
+void idle_mode(bool idle){
+    if(!timer)return;
+    saving=idle;deadline=0;
+    if(idle&&timed){timeEndPeriod(1);timed=false;}
+    if(!idle&&!timed)timed=timeBeginPeriod(1)==TIMERR_NOERROR;
+    if(idle)ChangeTimerQueueTimer(nullptr,timer,32,32);
+    else schedule_frame();
 }
 void stop_actor(void){
     if(timer){DeleteTimerQueueTimer(nullptr,timer,INVALID_HANDLE_VALUE);timer=nullptr;}
@@ -88,13 +184,13 @@ void stop_actor(void){
     stop_input();
 }
 static void show(){
-    set_visible(PANEL,true);
+    SetTimer(panel,POLL,24,nullptr);
     ShowWindow(panel,IsIconic(panel)?SW_RESTORE:SW_SHOW);
-    SetForegroundWindow(panel);focus_panel();
+    SetForegroundWindow(panel);poll_panel();
 }
 static void hide(){
     if(!registered){PostMessageW(panel,WM_CLOSE,1,0);return;}
-    ShowWindow(panel,SW_HIDE);set_visible(PANEL,false);
+    ShowWindow(panel,SW_HIDE);SetTimer(panel,POLL,250,nullptr);
 }
 static int dip(HWND win,int value){return MulDiv(value,(int)GetDpiForWindow(win),96);}
 static void place(bool large){
@@ -114,14 +210,6 @@ void window_action(const char *action){
     if(!strcmp(action,"show"))show();
     if(!strcmp(action,"hide"))hide();
     if(!strcmp(action,"quit"))PostMessageW(panel,WM_CLOSE,1,0);
-    if(!strcmp(action,"editor")&&!IsZoomed(panel)&&!editing){
-        GetWindowRect(panel,&oldPanel);editing=true;place(true);
-    }
-    if(!strcmp(action,"back")&&editing){
-        editing=false;
-        if(!IsZoomed(panel))SetWindowPos(panel,nullptr,oldPanel.left,oldPanel.top,oldPanel.right-oldPanel.left,
-            oldPanel.bottom-oldPanel.top,SWP_NOZORDER|SWP_NOACTIVATE);
-    }
 }
 static void menu(){
     HMENU items=CreatePopupMenu();
@@ -141,24 +229,21 @@ static void menu(){
     if(choice==2)send_text(PANEL,"tray editor");
     if(choice==3)send_text(PANEL,"tray pause");
     if(choice==4)send_text(PANEL,"tray restore");
-    if(choice==5)window_action("quit");
+    if(choice==5)a2c_message("tray quit");
+    dispatch();
 }
 static void dispose(){
     if(closing)return;
     closing=true;
-    shutdown_actor();
+    KillTimer(panel,POLL);stop_core();
     WTSUnRegisterSessionNotification(panel);
     if(registered)Shell_NotifyIconW(NIM_DELETE,&tray);
-    close_views();
     if(actor)DestroyWindow(actor);
     PostQuitMessage(0);
 }
 static void fault(){
-    if(closing||busy)return;
-    busy=true;
-    shutdown_actor();
-    MessageBoxW(panel,L"无法启动或继续显示 3D 角色。请确认完整解压应用、安装了 Microsoft Edge WebView2 运行时，并更新显卡驱动。",
-        L"Any2Cursor",MB_ICONERROR|MB_OK);
+    if(closing)return;
+    MessageBoxW(panel,L"无法启动。请完整解压应用并确认文件夹可读写。",L"Any2Cursor",MB_ICONERROR|MB_OK);
     dispose();
 }
 static void suspend(unsigned bit,bool on){
@@ -166,16 +251,16 @@ static void suspend(unsigned bit,bool on){
     suspend_actor(suspensions!=0);
 }
 static LRESULT CALLBACK panel_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    if(!closing&&panel_message(hwnd,msg,wp,lp))return 1;
     if(taskbar&&msg==taskbar){
         registered=Shell_NotifyIconW(NIM_ADD,&tray);
-        if(!registered)show();
+        if(!registered){a2c_message("tray-lost");show();}
         return 0;
     }
     switch(msg){
-        case WM_CLOSE:if(wp||!registered)dispose();else hide();return 0;
+        case WM_CLOSE:if(wp)dispose();else if(registered)hide();else{a2c_message("tray quit");dispatch();}return 0;
         case WM_QUERYENDSESSION:shutdown_actor();return TRUE;
         case WM_ENDSESSION:if(wp)dispose();return 0;
-        case WM_SETFOCUS:focus_panel();break;
         case SHOW_PANEL:show();return 0;
         case TRAY_ICON:
             if(lp==WM_LBUTTONUP)show();
@@ -186,9 +271,9 @@ static LRESULT CALLBACK panel_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             m->ptMinTrackSize={dip(hwnd,820),dip(hwnd,644)};return 0;
         }
         case WM_SIZE:
-            if(wp!=SIZE_MINIMIZED)resize_view(PANEL);
+            if(wp!=SIZE_MINIMIZED)if(panel)poll_panel();
             break;
-        case WM_MOVE:resize_view(PANEL);break;
+        case WM_MOVE:if(panel)render(false);break;
         case WM_DPICHANGED:{
             auto r=reinterpret_cast<RECT*>(lp);
             SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
@@ -196,9 +281,11 @@ static LRESULT CALLBACK panel_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         case WM_DISPLAYCHANGE:case WM_SETTINGCHANGE:SetTimer(hwnd,LAYOUT,150,nullptr);break;
         case WM_TIMER:
-            KillTimer(hwnd,wp);
-            if(wp==BOOT)fault();else if(wp==LAYOUT)display_changed();
+            if(wp==WATCH){poll_context();return 0;}
+            if(wp==POLL){poll_panel();return 0;}
+            KillTimer(hwnd,wp);if(wp==LAYOUT)display_changed();
             return 0;
+        case WM_HOTKEY:if(wp==TOGGLE)shortcut_pressed();return 0;
         case WM_WTSSESSION_CHANGE:
             if(wp==WTS_SESSION_LOCK||wp==WTS_SESSION_UNLOCK)suspend(1,wp==WTS_SESSION_LOCK);
             if(wp==WTS_CONSOLE_DISCONNECT||wp==WTS_CONSOLE_CONNECT)suspend(2,wp==WTS_CONSOLE_DISCONNECT);
@@ -207,11 +294,10 @@ static LRESULT CALLBACK panel_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(wp==PBT_APMSUSPEND)suspend(4,true);
             if(wp==PBT_APMRESUMEAUTOMATIC||wp==PBT_APMRESUMESUSPEND)suspend(4,false);
             return TRUE;
-        case VIEW_ERROR:fault();return 0;
-        case FROM_VIEW:receive_packet();return 0;
         case NEXT_FRAME:
             InterlockedExchange(&queued,0);
-            if(is_running()){render(false);pump_input();}
+            poll_context();
+            if(is_running()){schedule_frame();render(false);pump_input();dispatch();}
             return 0;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
@@ -219,7 +305,6 @@ static LRESULT CALLBACK panel_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
 static LRESULT CALLBACK actor_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCHITTEST)return HTTRANSPARENT;
     if(msg==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
-    if(msg==WM_SIZE||msg==WM_DPICHANGED)resize_view(ACTOR);
     if(msg==WM_ERASEBKGND)return TRUE;
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
@@ -249,9 +334,11 @@ static bool create(){
     tray.uCallbackMessage=TRAY_ICON;tray.hIcon=wc.hIcon;wcscpy(tray.szTip,L"Any2Cursor");
     registered=Shell_NotifyIconW(NIM_ADD,&tray);
     WTSRegisterSessionNotification(panel,NOTIFY_FOR_THIS_SESSION);
-    SetTimer(panel,BOOT,30000,nullptr);
-    show();
-    return start_views();
+    DragAcceptFiles(panel,TRUE);
+    char *dir=utf8(works);
+    bool ok=dir&&start_core(dir,registered,frame_time_ms());
+    free(dir);if(!ok)return false;
+    show();return true;
 }
 int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int){
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

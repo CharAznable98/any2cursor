@@ -19,7 +19,7 @@ items=[
     (161,'跑步','follow','追着鼠标跑'),
     (191,'摔倒','fall','追得太急，向前扑'),
     (429,'转晕','dizzy','2.4 秒内绕两圈'),
-    (501,'打盹','doze','静置约 6.5 秒'),
+    (501,'打盹','doze','静置约 26 秒'),
 ]
 photo=url(out/'Kotone-Nunu-views.png')
 cards=''.join(f"""<article>
@@ -64,10 +64,10 @@ code{font:700 8.5pt/1 'DejaVu Sans Mono',monospace;color:#443026}
 <path d="M11 34C7 32 4 28 5 24 4 18 8 15 11 14 13 7 19 6 26 7 33 5 39 7 42 14 47 16 50 20 48 26 49 31 45 35 40 36 37 43 31 45 24 42 17 45 12 39 11 34Z" fill="none" stroke="#fff6da" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="2 3.4"/>
 <path d="M17 22v4m20-4v4m-15 1q1 2 5 1 4 1 5-1" stroke="#4a3028" stroke-width="2.7" fill="none" stroke-linecap="round"/>
 </svg><h1>琴音努努</h1><span class="tag">Kotone Nunu</span></div>
-<div class="meta"><strong>三维毛绒布偶　／　造型与动作图鉴</strong><br>约 16 厘米　·　24 根骨骼　·　10 段动作</div></header>
+<div class="meta"><strong>三维毛绒布偶　／　造型与动作图鉴</strong><br>约 16 厘米　·　24 根骨骼　·　17 段动作</div></header>
 <img id="views" alt="正侧背面" src="PHOTO">
 <div class="by"><span>正面　·　黑金绣眼</span><span>侧面　·　三股麻花辫</span><span>背面　·　拼色外套</span></div>
-<div class="line"><h2>和琴音努努玩</h2><p>左右以角色自身为准，正面看时左拳在画面右侧。</p></div>
+<div class="line"><h2>和琴音努努玩 · 动作选摘</h2><p>左右以角色自身为准，正面看时左拳在画面右侧。</p></div>
 <div class="grid">CARDS</div>
 <footer><div><strong>观察模型</strong>　打开 <code>Kotone-Nunu.html</code>，拖动旋转，滚轮放大看绣线。<br>
 <strong>桌面使用</strong>　打开 Any2Cursor，导入 <code>Kotone-Nunu-Cursor.zip</code>。点击会穿透，请在空白处试。</div></footer>

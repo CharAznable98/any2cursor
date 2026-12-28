@@ -152,7 +152,7 @@ test('stable tags start as drafts and publish only after all eight uploads',asyn
   assert.equal(release.target_commitish,commit);
   assert.equal(release.name,'Any2Cursor 1.2.3');
   assert.match(release.body,/签名提示/);
-  assert.doesNotMatch(release.body,/测试|{{/);
+  assert.doesNotMatch(release.body,/测试|离线版|「体验|{{/);
   for(const name of names)assert.ok(release.body.includes(repo+'/releases/download/1.2.3/'+name));
   assert.equal(state.writes.at(-1),'PATCH /releases/42');
 });
