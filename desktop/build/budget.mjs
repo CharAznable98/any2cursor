@@ -1,5 +1,5 @@
 // The limit applies to the entire application for ONE OS/architecture.
-// Count the download and every regular file after extraction, including
+// Count the download and every regular file in the installed app, including
 // helpers, icons, signatures and third-party notices.
 export const appLimit=5_000_000;
 export function enforceBudget(label,bytes){

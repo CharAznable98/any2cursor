@@ -1,9 +1,8 @@
-import {createReadStream,createWriteStream} from 'node:fs';
-import {readFile,readdir,lstat,stat,writeFile,mkdir,rm,copyFile,chmod} from 'node:fs/promises';
-import {pipeline} from 'node:stream/promises';
+import {createReadStream} from 'node:fs';
+import {readFile,stat,writeFile,mkdir,rm,copyFile,chmod} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {basename,join,resolve} from 'node:path';
-import {ZipFile} from 'yazl';
+import {createDmg} from './dmg.mjs';
 import {targets,root,run,nativeFile,appFile} from './targets.mjs';
 import {buildVersion} from './version.mjs';
 import {enforceBudget,macImages} from './budget.mjs';
@@ -12,33 +11,13 @@ import plist from 'plist';
 process.chdir(root);
 const pkg=JSON.parse(await readFile('package.json'));
 const version=buildVersion(pkg);
-const list=targets(),name=pkg.productName;
+const args=process.argv.slice(2);
+const bundleOnly=args.includes('--bundle-only');
+const list=targets(args.filter(arg=>arg!=='--bundle-only')),name=pkg.productName;
 const out=resolve('out/bundles');
 const destination=resolve('release');
-await mkdir(destination,{recursive:true});
+if(!bundleOnly)await mkdir(destination,{recursive:true});
 
-async function zip(dir,file){
-  const archive=new ZipFile();
-  const done=pipeline(archive.outputStream,createWriteStream(file));
-  let total=0;
-  async function add(path){
-    const full=join(dir,path),s=await lstat(full);
-    if(s.isDirectory()){
-      if(path)archive.addEmptyDirectory(path+'/',{mode:0o40755});
-      for(const child of (await readdir(full)).sort())await add((path?path+'/':'')+child);
-    }else if(s.isFile()){
-      total+=s.size;
-      const exec=s.mode&0o111;
-      archive.addFile(full,path,{mode:exec?0o100755:0o100644,compressionLevel:9});
-    }else throw new Error('Unexpected resource '+path);
-  }
-  await add('');
-  archive.end();
-  await done;
-  const bytes=(await stat(file)).size;
-  enforceBudget(file,total);enforceBudget(file,bytes);
-  console.log('ZIP',bytes,'extracted',total);
-}
 async function digest(file){
   const hash=createHash('sha256');
   for await(const bytes of createReadStream(file))hash.update(bytes);
@@ -58,13 +37,11 @@ const sums=[];
 for(const target of list){
   const mac=target.startsWith('darwin-');
   const filename=appFile(target);
-  console.log('Packaging',filename);
+  console.log('Bundling',target);
   const dir=join(out,name+'-'+target);
   await rm(dir,{force:true,recursive:true});
   const app=join(dir,name+'.app'),base=mac?join(app,'Contents','Resources'):dir;
   await mkdir(base,{recursive:true});
-  const file=join(destination,filename);
-  await rm(file,{force:true});
   if(mac){
     const executable=join(app,'Contents','MacOS',name);
     await mkdir(join(app,'Contents','MacOS'),{recursive:true});
@@ -82,14 +59,17 @@ for(const target of list){
     await copyFile('../LICENSE',join(base,'Any2Cursor-LICENSE.txt'));
     await copyFile('out/app/THIRD-PARTY-NOTICES.txt',join(base,'THIRD-PARTY-NOTICES.txt'));
     sign(app);
-    await zip(dir,file);
   }else{
     const exe=join(dir,name+'.exe');
     await copyFile(nativeFile(target),exe);
     enforceBudget(filename,(await stat(exe)).size);
-    await copyFile(exe,file);
   }
+  if(bundleOnly)continue;
+  const file=join(destination,filename);
+  await rm(file,{force:true});
+  if(mac)await createDmg(app,file);
+  else await copyFile(join(dir,name+'.exe'),file);
   sums.push(await digest(file)+'  '+basename(file));
   console.log('Saved',sums.at(-1));
 }
-await writeFile(join(destination,'SHA256SUMS.txt'),sums.join('\n')+'\n');
+if(!bundleOnly)await writeFile(join(destination,'SHA256SUMS.txt'),sums.join('\n')+'\n');

@@ -14,7 +14,7 @@
 | 动态画质 | [纹理测试](../desktop/src/texture.rs)核对六种 glTF 缩小方式、寻址和奇数尺寸。用[内嵌棋盘格](../desktop/tests/import.rs)移动 0.14 像素，检查缩小时的闪烁、透明轮廓和不透明区域的亮度 |
 | 布料闪烁 | [琴音努努预览](../desktop/tests/host.rs)在 290 × 274 画面播放「打盹」和「待机」。每段检查三对相隔 1/15 秒的画面。头顶区域必须保持不透明、画面不能冻结，RGB 均值变化超过 10 级的像素占比须低于 5% |
 | 原生界面 | [窗口截图检查](../scripts/release/ui/check.py)在系统实际绘制的导入页和设置页中测量插画、标题、说明、按钮和数值的位置，同时确认琴音努努已经显示 |
-| 平台和分发 | [C 生命周期测试](../desktop/tests/shell.c)用模拟窗口核对暂停、恢复、遮挡和系统状态。分别检查单文件 EXE、应用 ZIP 与解压尺寸、架构、嵌入的许可和 Mac 签名页 |
+| 平台和分发 | [C 生命周期测试](../desktop/tests/shell.c)用模拟窗口核对暂停、恢复、遮挡和系统状态。检查单文件 EXE、未压缩 DMG 和应用本体的大小、架构、许可与签名。挂载两个 Mac 镜像并验证安装后的启动 |
 
 在完整仓库运行 `npm run integration --prefix desktop` 即可复测本库的三份作品。另可用 `node desktop/tests/geometry.mjs /path/to/model.glb` 对照自有的 GLB。该脚本会把模型的副本交给 Three.js，比较几何位置，不比较贴图或光照。桌面应用自身使用 Rust 解码并在本地绘制。
 

@@ -58,7 +58,12 @@ const names=[...apps,...Object.keys(works),sums].sort();
 async function files(t){
   const dir=await mkdtemp(join(tmpdir(),'a2c-release-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
-  for(const name of names)await writeFile(join(dir,name),'bytes of '+name);
+  for(const name of names){
+    let bytes=Buffer.from('bytes of '+name);
+    if(name.endsWith('.dmg'))bytes=Buffer.concat([bytes,Buffer.from('koly'),Buffer.alloc(508)]);
+    if(name.endsWith('.exe'))bytes=Buffer.concat([Buffer.from('MZ'),bytes]);
+    await writeFile(join(dir,name),bytes);
+  }
   await writeFile(join(dir,sums),checksums(await describeFiles(dir)));
   return dir;
 }
@@ -69,7 +74,7 @@ test('the staging directory must contain exactly the intended, unmodified files'
   await writeFile(join(dir,'leftover.zip'),'old');
   await assert.rejects(verifyAssets(dir),/多余文件/);
   await rm(join(dir,'leftover.zip'));
-  await writeFile(join(dir,apps[1]),'changed');
+  await writeFile(join(dir,apps[1]),'MZchanged');
   await assert.rejects(verifyAssets(dir),/校验失败/);
   await rm(join(dir,apps[1]));
   await assert.rejects(verifyAssets(dir),/缺少附件/);
@@ -77,6 +82,20 @@ test('the staging directory must contain exactly the intended, unmodified files'
     await symlink(apps[0],join(dir,apps[1]));
     await assert.rejects(verifyAssets(dir),/需要非空文件/);
   }
+});
+
+test('ZIPs are for works only, including when a file has been renamed',async t=>{
+  const dir=await files(t);
+  for(const name of apps){
+    const path=join(dir,name);
+    const original=await readFile(path);
+    await writeFile(path,Buffer.from('PK\x03\x04'));
+    await assert.rejects(describeFiles(dir),/UDIF disk image|standalone executable/);
+    await writeFile(path,original);
+  }
+  const readme=await readFile(new URL('../../README.md',import.meta.url),'utf8');
+  const links=[...readme.matchAll(/\/releases\/latest\/download\/([\w.-]+)/g)].map(match=>match[1]);
+  assert.deepEqual(links.sort(),[...apps,...Object.keys(works)].sort());
 });
 
 // Exercise the real HTTP request construction without using a network or credentials.
@@ -152,7 +171,7 @@ test('stable tags start as drafts and publish only after all eight uploads',asyn
   assert.equal(release.target_commitish,commit);
   assert.equal(release.name,'Any2Cursor 1.2.3');
   assert.match(release.body,/签名提示/);
-  assert.doesNotMatch(release.body,/测试|离线版|「体验|{{/);
+  assert.doesNotMatch(release.body,/测试|离线版|「体验|{{|Any2Cursor-[^/\s)]+\.zip|Mac 解压/);
   for(const name of names)assert.ok(release.body.includes(repo+'/releases/download/1.2.3/'+name));
   assert.equal(state.writes.at(-1),'PATCH /releases/42');
 });

@@ -3,12 +3,11 @@ import {open,readFile,readdir,stat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {join,resolve,relative} from 'node:path';
 import {createHash} from 'node:crypto';
-import {crc32} from 'node:zlib';
-import {openPromise} from 'yauzl';
+import {verifyDmg} from './dmg.mjs';
 import plist from 'plist';
 import {targets,root,appFile} from './targets.mjs';
 import {buildVersion} from './version.mjs';
-import {enforceBudget,isApplicationPath,macImages} from './budget.mjs';
+import {enforceBudget,macImages} from './budget.mjs';
 
 process.chdir(root);
 const version=buildVersion(JSON.parse(await readFile('package.json')));
@@ -113,37 +112,6 @@ async function verifyNative(dir,mac){
   }
 }
 
-async function verifyZip(path,base){
-  const archive=await openPromise(path);
-  const seen=new Set();
-  let bytes=0;
-  for await(const entry of archive.eachEntry()){
-    const name=entry.fileName;
-    assert.ok(!seen.has(name)&&!name.split('/').includes('..')&&!name.startsWith('/'),name);
-    assert.ok(isApplicationPath(name),'Unexpected work in app '+name);
-    seen.add(name);
-    if(name.endsWith('/'))continue;
-    const stream=await archive.openReadStreamPromise(entry);
-    let crc=0;
-    const hash=createHash('sha256');
-    for await(const chunk of stream){crc=crc32(chunk,crc);hash.update(chunk);bytes+=chunk.length;}
-    assert.equal(crc,entry.crc32,name);
-    const mode=entry.externalFileAttributes>>>16;
-    const where=join(base,name);
-    assert.equal(mode&0o170000,0o100000,name);
-    assert.equal(hash.digest('hex'),await hashFile(where),name);
-    if(name.includes('Contents/MacOS/'))assert.ok(mode&0o111,'Missing executable bit '+name);
-  }
-  for await(const file of walk(base))assert.ok(seen.has(relative(base,file).replaceAll('\\','/')),file);
-  const resources=join(base,'Any2Cursor.app/Contents/Resources');
-  assert.deepEqual(await readFile(join(resources,'Any2Cursor-LICENSE.txt')),await readFile('../LICENSE'));
-  assert.deepEqual(await readFile(join(resources,'THIRD-PARTY-NOTICES.txt')),await readFile('out/app/THIRD-PARTY-NOTICES.txt'));
-  assert.deepEqual(await readdir(base),['Any2Cursor.app']);
-  const size=(await stat(path)).size;
-  enforceBudget(path,size);enforceBudget(path,bytes);
-  console.log('Verified',seen.size,'ZIP entries,',size,'bytes,',bytes,'bytes extracted');
-}
-
 const sums=await readFile('release/SHA256SUMS.txt','utf8');
 for(const target of targets()){
   const [platform,arch]=target.split('-'),mac=platform==='darwin';
@@ -155,7 +123,11 @@ for(const target of targets()){
   assert.ok(sums.split('\n').includes(await hashFile(archive)+'  '+file),'Checksum mismatch');
   if(mac){
     await verifyMac(binary,arch);
-    await verifyZip(archive,dir);
+    assert.deepEqual(await readdir(dir),['Any2Cursor.app']);
+    const resources=join(binary,'Contents','Resources');
+    assert.deepEqual(await readFile(join(resources,'Any2Cursor-LICENSE.txt')),await readFile('../LICENSE'));
+    assert.deepEqual(await readFile(join(resources,'THIRD-PARTY-NOTICES.txt')),await readFile('out/app/THIRD-PARTY-NOTICES.txt'));
+    await verifyDmg(binary,archive);
   }else{
     await verifyPE(archive,arch);
     assert.deepEqual(await readdir(dir),['Any2Cursor.exe']);

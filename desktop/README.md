@@ -9,7 +9,7 @@
 从[发布页](https://github.com/CharAznable98/any2cursor/releases/latest)下载适合电脑的应用和一个喜欢的作品。如果已经有作品或带动画的 GLB，只需下载应用。Windows 与 Mac 使用同一份作品 ZIP，无需解压作品。
 
 - **Windows 10 / 11**　打开「设置 → 系统 → 系统信息」查看系统类型。Intel 或 AMD 电脑通常选 x64，基于 ARM 的电脑选 ARM64。双击下载的 `.exe` 即可运行。
-- **macOS 13 及以上**　从苹果菜单打开「关于本机」。显示 Apple 芯片时选 ARM64，显示 Intel 时选 x64。解压后把 `Any2Cursor.app` 拖入「应用程序」再打开。
+- **macOS 13 及以上**　从苹果菜单打开「关于本机」。显示 Apple 芯片时选 ARM64，显示 Intel 时选 x64。双击下载的 `.dmg`，把 Any2Cursor 拖到「应用程序」，再从那里打开。
 
 Windows 应用没有发布者签名，Mac 应用采用临时签名且未经 Apple 公证。SmartScreen 或 Gatekeeper 可能阻止启动。请保留系统安全保护，只打开来自可信来源的应用和作品。
 
