@@ -27,10 +27,20 @@ const FAINT: u32 = 0xf5f4fc;
 const LINE: u32 = 0xe2e4ef;
 const OK: u32 = 0x14735b;
 const BAD: u32 = 0xaf3d40;
-const SOFT: u32 = 0xffefdc;
+pub(crate) const IMPORT_ART: u32 = 1;
 const CENTER: u32 = 1;
 const RIGHT: u32 = 2;
 const BOLD: u32 = 4;
+
+// Match FULL_SCREEN and EXCLUDED in native/shell.h. These two contexts
+// stop the actor and its input worker without changing the user's preference.
+fn auto_pause_hint(context: u8) -> Option<&'static str> {
+    match context {
+        3 => Some("退出全屏后，角色会自动恢复。"),
+        4 => Some("切换到暂停名单外的应用后，角色会自动恢复。"),
+        _ => None,
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -63,6 +73,7 @@ impl Rect {
         self.y < other.y + other.h && other.y < self.y + self.h
     }
 }
+#[derive(PartialEq)]
 pub struct Element {
     pub kind: u32,
     pub rect: Rect,
@@ -342,56 +353,48 @@ impl Panel {
         self.text(hit, val, 13, BRAND, RIGHT | BOLD);
     }
     fn welcome(&mut self, app: &App, w: i32, h: i32) {
+        let library = !app.lib.index.entries.is_empty();
         let x = w / 2;
-        let y = (h - 474) / 2 + 62;
-        self.fill(rect(x - 54, y, 108, 108), LILAC, 54);
-        self.fill(rect(x - 79, y + 14, 14, 14), 0xffc47d, 7);
-        self.fill(rect(x + 57, y + 70, 12, 12), 0x9eddd3, 6);
-        self.fill(rect(x + 70, y + 21, 7, 7), BRAND, 4);
-        self.pointer(x - 31, y + 23, 62, BRAND, WHITE);
+        let y = (h - 300 + if library { 68 } else { 0 }) / 2 - 9;
+        self.add(
+            2,
+            rect(x - 104, y, 208, 144),
+            0,
+            0,
+            IMPORT_ART,
+            String::new(),
+        );
         self.text(
-            rect(0, y + 119, w, 42),
-            if !app.lib.index.entries.is_empty() {
+            rect(24, y + 158, w - 48, 40),
+            if library {
                 "选择或导入作品"
             } else {
                 "导入你的第一个作品"
             },
-            29,
+            26,
             INK,
             CENTER | BOLD,
         );
+        let hint = if app.error || app.busy() {
+            app.status.as_str()
+        } else {
+            "已有作品包？直接拖到这里，无需解压"
+        };
         self.text(
-            rect(0, y + 165, w, 29),
-            "把作品 ZIP 或带动画的 GLB 模型拖到这里。",
-            16,
-            MUTED,
+            rect(32, y + 201, w - 64, 28),
+            hint,
+            15,
+            if app.error { BAD } else { MUTED },
             CENTER,
         );
-        self.btn(rect(x - 101, y + 216, 202, 46), "导入作品", A::Import, 1);
-        for (i, title, subtitle) in [
-            (0, "已有作品包", "直接拖入 ZIP，无需解压"),
-            (1, "使用自己的模型", "选择 GLB，可同时选 JSON 清单"),
-        ] {
-            let r = rect(x - 345 + 353 * i, y + 316, 337, 90);
-            self.panel(r);
-            let over = self.hit(r, Hit::Button(A::Import));
-            if over {
-                self.outline(r, BRAND, 16)
-            }
-            self.fill(
-                rect(r.x + 19, r.y + 23, 46, 44),
-                if i == 0 { LILAC } else { SOFT },
-                12,
-            );
-            self.text(
-                rect(r.x + 19, r.y + 23, 46, 44),
-                if i == 0 { "ZIP" } else { "3D" },
-                14,
-                if i == 0 { BRAND } else { 0x9e561d },
-                BOLD | CENTER,
-            );
-            self.text(rect(r.x + 79, r.y + 17, 245, 28), title, 16, INK, BOLD);
-            self.text(rect(r.x + 79, r.y + 47, 245, 24), subtitle, 13, MUTED, 0);
+        let button = rect(x - 90, y + 254, 180, 46);
+        if app.busy() {
+            self.fill(button, LILAC, 11);
+            self.text(button, "正在导入…", 15, BRAND, BOLD | CENTER);
+        } else {
+            let over = self.hit(button, Hit::Button(A::Import));
+            self.fill(button, if over { ACTIVE } else { BRAND }, 11);
+            self.text(button, "导入作品", 15, WHITE, BOLD | CENTER);
         }
     }
     fn nav(&mut self, app: &App, w: i32) {
@@ -484,22 +487,16 @@ impl Panel {
                 self.btn(rect(x, y + 13, 100, 40), "导出作品", A::Export, 4);
             }
         }
-        if !app.page.editor() {
-            if app.can_hide {
-                x -= 104;
-                self.btn(rect(x, y + 13, 98, 40), "后台运行", A::Hide, 4);
-            }
-            x -= 67;
-            self.btn(rect(x, y + 13, 61, 40), "退出", A::Quit, 4);
-        }
         let (text, ink) = if app.busy() || app.error || !app.status.is_empty() {
             (app.status.as_str(), if app.error { BAD } else { MUTED })
         } else if app.stage.is_none() {
-            ("作品和偏好保存在本机", MUTED)
+            return;
         } else if app.prefs.paused {
             ("已暂停显示", MUTED)
+        } else if auto_pause_hint(app.context).is_some() {
+            ("已自动暂停", MUTED)
         } else {
-            ("正在桌面显示，点击会穿过角色。", OK)
+            ("正在桌面显示", OK)
         };
         self.fill(rect(26, y + 30, 7, 7), ink, 4);
         self.text(rect(43, y + 4, x - 48, 58), text, 13, ink, 0);
@@ -931,12 +928,12 @@ impl Panel {
         y += 46;
         let status = if app.prefs.paused {
             "已暂停，恢复后继续跟随。"
+        } else if let Some(hint) = auto_pause_hint(app.context) {
+            hint
         } else if app.pointer == "blocked" {
             "指针样式不可用，已恢复系统指针。"
         } else if app.input == "limited" {
             "鼠标监听受限，目前只跟随移动。"
-        } else if app.context > 2 {
-            "全屏或暂停名单生效中。"
         } else if app.software {
             "正在使用软件绘图。"
         } else {
@@ -1496,6 +1493,24 @@ impl Panel {
         }
         self.end(y)
     }
+    /// Picture pixels are owned by the preview worker. If every drawing
+    /// command is unchanged we can repaint just that rectangle, including
+    /// its background and front-facing button. Any label, hover or layout
+    /// change invalidates the full client area.
+    pub fn repaint(&mut self, app: &App, force_full: bool) -> Rect {
+        let previous = if !force_full && self.picture.is_some() {
+            std::mem::take(&mut self.items)
+        } else {
+            Vec::new()
+        };
+        self.layout(app);
+        if let Some(pic) = self.picture {
+            if previous == self.items {
+                return pic;
+            }
+        }
+        rect(0, 0, self.width, self.height)
+    }
     pub fn layout(&mut self, app: &App) {
         if self.revision != app.revision {
             self.scroll = 0;
@@ -1512,8 +1527,11 @@ impl Panel {
             self.limit = 0;
             let w = self.width.max(812);
             let h = self.height.max(580);
-            self.fill(rect(0, 0, w, h), PAPER, 0);
-            self.nav(app, w);
+            let welcome = app.draft.is_none() && !matches!(app.page, Page::Library | Page::Daily);
+            self.fill(rect(0, 0, w, h), if welcome { 0xfafaff } else { PAPER }, 0);
+            if !welcome || !app.lib.index.entries.is_empty() {
+                self.nav(app, w);
+            }
             let (left, height) = self.dimensions();
             let card = rect(22, 80, w - 44, height);
             match app.page {
@@ -1528,7 +1546,9 @@ impl Panel {
                     }
                 }
             }
-            self.footer(app, w, h);
+            if !welcome {
+                self.footer(app, w, h);
+            }
             if let Some((r, _)) = self.focus.and_then(|i| self.hits.get(i)) {
                 self.outline(*r, BRAND, 8)
             }

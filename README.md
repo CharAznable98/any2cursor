@@ -8,14 +8,12 @@
 
 **[下载最新正式版](https://github.com/CharAznable98/any2cursor/releases/latest)** · [历史版本](https://github.com/CharAznable98/any2cursor/releases)
 
-先选与你的电脑匹配的**应用包**，再下载一个喜欢的**作品 ZIP**。已有作品或带动画的 GLB 模型时，只需下载应用。每个应用包下载、解压后都不超过 5 MB，作品可以在 Windows 和 Mac 上共用。
+Windows 下载单个 EXE，Mac 下载对应芯片的应用 ZIP。每个应用都小于 5 MB，作品可以在两个系统上共用。已有作品或带动画的 GLB 模型时，只需下载应用。
 
-应用可直接运行，无需另装浏览器组件。升级时，先退出旧应用再替换应用文件，作品库和设置会保留。
-
-| 你的电脑 | 应用包 |
+| 你的电脑 | 应用 |
 | --- | --- |
-| Windows 10 / 11，Intel 或 AMD 处理器 | [Windows x64](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-Windows-x64.zip) |
-| Windows 10 / 11，ARM 处理器 | [Windows ARM64](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-Windows-arm64.zip) |
+| Windows 10 / 11，Intel 或 AMD 处理器 | [Windows x64 · EXE](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-Windows-x64.exe) |
+| Windows 10 / 11，ARM 处理器 | [Windows ARM64 · EXE](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-Windows-arm64.exe) |
 | macOS 13 及以上，Apple 芯片 | [Mac · Apple 芯片](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-macOS-arm64.zip) |
 | macOS 13 及以上，Intel 处理器 | [Mac · Intel](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-macOS-x64.zip) |
 
@@ -27,7 +25,7 @@ Windows 应用没有发布者签名，Mac 应用使用临时签名且未经 Appl
 
 ## 让角色出现在桌面上
 
-1. **解压应用包。** Windows 完整解压后运行 `Any2Cursor.exe`。Mac 把 `Any2Cursor.app` 拖到「应用程序」后打开。
+1. Windows 直接双击下载的 `.exe`。Mac 解压后将 `Any2Cursor.app` 拖到「应用程序」再打开。
 2. 把作品 ZIP 拖进面板，或点「导入作品」选择文件。作品 ZIP 无需解压。
 3. 点「怎么玩」，选一个动作试播，再把鼠标移到面板外。关掉面板后角色会继续陪你。在 Windows 系统托盘或 Mac 菜单栏可以重新打开面板或退出。
 

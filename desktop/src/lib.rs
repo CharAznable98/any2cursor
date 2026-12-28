@@ -22,6 +22,7 @@ mod preview;
 pub mod render;
 mod rig;
 pub mod rules;
+mod texture;
 
 pub type Result<T> = std::result::Result<T, String>;
 pub(crate) trait Fields {

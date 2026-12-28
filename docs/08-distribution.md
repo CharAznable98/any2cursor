@@ -4,17 +4,17 @@
 
 ## 下载与体积
 
-每个平台只需安装一次主程序。作品 ZIP 可以在 Windows 和 Mac 之间直接互换。更新应用前退出程序，替换应用目录或整个 `.app`。已导入的作品与用户偏好在应用目录之外。
+每个平台只需安装一次主程序。作品 ZIP 可以在 Windows 和 Mac 之间直接互换。更新应用前退出程序，替换 `.exe` 或整个 `.app`。已导入的作品与用户偏好在应用目录之外。
 
 | 交付物 | 内容 | 适用范围 |
 | --- | --- | --- |
-| `Any2Cursor-Windows-{x64,arm64}.zip` | 原生主程序、鼠标助手、说明和许可 | Windows 10 / 11 |
-| `Any2Cursor-macOS-{arm64,x64}.zip` | 带临时签名的原生应用、内置光标图、说明和许可 | macOS 13+ |
+| `Any2Cursor-Windows-{x64,arm64}.exe` | 单个程序，内含鼠标进程入口和许可 | Windows 10 / 11 |
+| `Any2Cursor-macOS-{arm64,x64}.zip` | 带临时签名的原生应用、内置光标图和许可 | macOS 13+ |
 | `Kotone-Nunu-Cursor.zip` 等作品 | 根目录的 `model.glb` 和 `manifest.json` | 两个系统通用，可独立更新 |
 | `Any2Cursor-Core-Source.zip` | 桌面程序、原生适配层、编辑器、标准、测试和打包工具 | 可独立构建，未附模型或网页编辑器 |
 | `works/` | 作品副本、索引和本地偏好 | 不随导出的作品分发 |
 
-每个应用包的压缩文件和解压后所有普通文件的字节总和分别不超过 **5,000,000 字节**。不把不同架构合并为一个大包。Windows 将鼠标助手的 SHA-256 与程序绑定，macOS 对应用及资源进行本地签名。
+Windows EXE、macOS ZIP 和解压后的应用各自不超过 **5,000,000 字节**。Windows 通过当前程序的绝对路径启动独立的鼠标进程，重命名程序后仍可运行。macOS 对应用及资源进行本地签名。
 
 [构建](../desktop/build/package.mjs)只复制指定文件。[复核](../desktop/build/verify.mjs)解开实际 ZIP，检查架构、签名页、文件集合与体积，防止意外带入浏览器引擎、作品或旧产物。Windows 包无发布者签名，Mac 包未经公证。构建完整性不能替代发布者身份验证。
 

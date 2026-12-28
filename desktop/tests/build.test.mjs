@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {enforceBudget,isApplicationPath} from '../build/budget.mjs';
-import {targets,all} from '../build/targets.mjs';
+import {targets,all,appFile} from '../build/targets.mjs';
 
 test('applications exclude works from the root and nested bundles',()=>{
   for(const name of ['model.glb','example.GLTF','demo.vrm','manifest.json','sample.ZIP']){
@@ -18,7 +18,10 @@ test('applications exclude works from the root and nested bundles',()=>{
 
 test('each platform is subject to the same 5 MB download and extraction limits',()=>{
   assert.deepEqual(targets(['--all']),all);
-  assert.equal(all.length,4);
+  assert.deepEqual(all.map(appFile), [
+    'Any2Cursor-Windows-x64.exe','Any2Cursor-Windows-arm64.exe',
+    'Any2Cursor-macOS-arm64.zip','Any2Cursor-macOS-x64.zip'
+  ]);
   assert.throws(()=>targets(['unknown']));
   enforceBudget('archive',5_000_000);
   for(const n of [0,-1,5_000_001,Infinity,NaN])assert.throws(()=>enforceBudget('package',n));

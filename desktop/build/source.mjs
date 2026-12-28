@@ -14,7 +14,7 @@ const files=['LICENSE','BUILD.md','spec/manifest.schema.json','spec/ports.ts','s
   'desktop/tests/import.rs','desktop/tests/shell.c','desktop/tests/build.test.mjs','desktop/tests/windows-cursor.c'];
 for(const sub of ['assets','build','native','src','examples']){
   for(const file of (await readdir(join(root,sub))).sort()){
-    if(/\.(?:c|cpp|m|h|mjs|svg|txt|md|rs|metal|hlsl|inc)$/.test(file))files.push('desktop/'+sub+'/'+file);
+    if(/\.(?:c|cpp|m|h|mjs|svg|png|txt|md|rs|metal|hlsl|inc)$/.test(file))files.push('desktop/'+sub+'/'+file);
   }
 }
 for(const name of (await readdir(join(project,'docs'))).sort()){

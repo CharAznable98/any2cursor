@@ -3,6 +3,7 @@
 #import "appkit-abi.h"
 #else
 #import <AppKit/AppKit.h>
+#include "appkit-text.h"
 #import <CoreGraphics/CoreGraphics.h>
 #endif
 #include "shell.h"

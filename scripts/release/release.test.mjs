@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {nextVersion} from './next-version.mjs';
 import {createHash} from 'node:crypto';
 import {releaseVersion} from '../../desktop/build/version.mjs';
-import {apps,works,checksums,describeArchives,verifyAssets,sums} from './assets.mjs';
+import {apps,works,checksums,describeFiles,verifyAssets,sums} from './assets.mjs';
 import {github,publish} from './publish.mjs';
 
 test('application versions and release tags are identical plain numeric triples',()=>{
@@ -59,7 +59,7 @@ async function files(t){
   const dir=await mkdtemp(join(tmpdir(),'a2c-release-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   for(const name of names)await writeFile(join(dir,name),'bytes of '+name);
-  await writeFile(join(dir,sums),checksums(await describeArchives(dir)));
+  await writeFile(join(dir,sums),checksums(await describeFiles(dir)));
   return dir;
 }
 

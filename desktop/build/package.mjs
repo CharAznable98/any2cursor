@@ -4,10 +4,9 @@ import {pipeline} from 'node:stream/promises';
 import {createHash} from 'node:crypto';
 import {basename,join,resolve} from 'node:path';
 import {ZipFile} from 'yazl';
-import {targets,root,run,nativeFile,appZip} from './targets.mjs';
+import {targets,root,run,nativeFile,appFile} from './targets.mjs';
 import {buildVersion} from './version.mjs';
 import {enforceBudget,macImages} from './budget.mjs';
-import {notices} from './notices.mjs';
 import plist from 'plist';
 
 process.chdir(root);
@@ -29,7 +28,7 @@ async function zip(dir,file){
       for(const child of (await readdir(full)).sort())await add((path?path+'/':'')+child);
     }else if(s.isFile()){
       total+=s.size;
-      const exec=s.mode&0o111||path.endsWith('.exe');
+      const exec=s.mode&0o111;
       archive.addFile(full,path,{mode:exec?0o100755:0o100644,compressionLevel:9});
     }else throw new Error('Unexpected resource '+path);
   }
@@ -55,16 +54,17 @@ function sign(bundle){
   }
 }
 run(process.execPath,['build/native.mjs',...list]);
-await notices();
 const sums=[];
 for(const target of list){
-  const [platform,arch]=target.split('-'),mac=platform==='darwin';
-  const filename=appZip(target);
+  const mac=target.startsWith('darwin-');
+  const filename=appFile(target);
   console.log('Packaging',filename);
   const dir=join(out,name+'-'+target);
   await rm(dir,{force:true,recursive:true});
   const app=join(dir,name+'.app'),base=mac?join(app,'Contents','Resources'):dir;
   await mkdir(base,{recursive:true});
+  const file=join(destination,filename);
+  await rm(file,{force:true});
   if(mac){
     const executable=join(app,'Contents','MacOS',name);
     await mkdir(join(app,'Contents','MacOS'),{recursive:true});
@@ -79,22 +79,16 @@ for(const target of list){
       NSPrincipalClass:'NSApplication',LSApplicationCategoryType:'public.app-category.utilities',
       LSMultipleInstancesProhibited:true,CFBundleDevelopmentRegion:'zh_CN'
     }));
+    await copyFile('../LICENSE',join(base,'Any2Cursor-LICENSE.txt'));
+    await copyFile('out/app/THIRD-PARTY-NOTICES.txt',join(base,'THIRD-PARTY-NOTICES.txt'));
     sign(app);
+    await zip(dir,file);
   }else{
-    for(const file of [name+'.exe','A2CMouse.exe'])
-      await copyFile(join('out/native',target,file),join(dir,file));
+    const exe=join(dir,name+'.exe');
+    await copyFile(nativeFile(target),exe);
+    enforceBudget(filename,(await stat(exe)).size);
+    await copyFile(exe,file);
   }
-  await copyFile('../LICENSE',join(dir,'Any2Cursor-LICENSE.txt'));
-  await copyFile('out/app/THIRD-PARTY-NOTICES.txt',join(dir,'THIRD-PARTY-NOTICES.txt'));
-  const text=await readFile('build/quickstart.txt','utf8');
-  const intro=mac?'macOS 13 或更新系统 · '+(arch==='arm64'?'Apple 芯片':'Intel 处理器')+
-    '\n解压后将 Any2Cursor.app 拖入「应用程序」。此构建只有本地临时签名，未经 Apple 公证，Gatekeeper 可能阻止运行。':
-    'Windows 10/11 · '+(arch==='arm64'?'ARM64':'x64')+
-    '\n请完整解压，保留所有同目录文件，再打开 Any2Cursor.exe。此构建没有发布者签名，SmartScreen 可能显示提示。';
-  await writeFile(join(dir,'开始使用.txt'),'\ufeff'+[intro,text].join('\n\n').replaceAll('\n','\r\n'));
-  const file=join(destination,filename);
-  await rm(file,{force:true});
-  await zip(dir,file);
   sums.push(await digest(file)+'  '+basename(file));
   console.log('Saved',sums.at(-1));
 }

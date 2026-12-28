@@ -242,6 +242,30 @@ fn welcome_and_preview_use_only_the_current_work() {
         1
     );
     assert!(ui.picture.is_none());
+    for (width, height) in [(812, 580), (965, 695), (968, 704), (1220, 900)] {
+        ui.width = width;
+        ui.height = height;
+        ui.layout(&app);
+        let text: Vec<_> = ui.items.iter().filter(|i| i.kind == 1).collect();
+        assert_eq!(text.len(), 3);
+        assert_eq!(text[0].text, "导入你的第一个作品");
+        assert!(text[1].text.starts_with("已有作品包"));
+        assert_eq!(text[2].text, "导入作品");
+        for item in text {
+            assert_eq!(item.style & 3, 1, "{}", item.text);
+            assert!((2 * item.rect.x + item.rect.w - width).abs() <= 1);
+            assert!(item.rect.y > 0 && item.rect.y + item.rect.h < height - 56);
+        }
+    }
+    app.effects.clear();
+    ui.event(&mut app, 9, DVec2::ZERO, 1.);
+    ui.event(&mut app, 9, DVec2::ZERO, 3.);
+    assert_eq!(
+        app.effects.pop_back().unwrap().op,
+        2,
+        "one keyboard import action"
+    );
+    app.reply(None);
     for tamper in [true, false] {
         let mut bytes = data.clone();
         if tamper {
@@ -257,10 +281,23 @@ fn welcome_and_preview_use_only_the_current_work() {
         }
         if tamper {
             assert!(app.error && app.stage.is_none() && app.lib.index.entries.is_empty());
+            ui.layout(&app);
+            assert!(ui.items.iter().any(|item| item.text == app.status));
+            assert!(ui.items.iter().any(|item| item.text == "导入作品"));
         }
     }
     assert_eq!(app.page, Page::Home, "{}", app.status);
     assert_eq!(app.stage.as_ref().unwrap().asset.id, asset.id);
+    app.status.clear();
+    // Typing and menus keep the actor running. Full-screen and excluded apps
+    // stop it, including its input worker, until the foreground changes.
+    for context in [1, 2, 3, 4, 0] {
+        app.context = context;
+        ui.layout(&app);
+        let has = |text: &str| ui.items.iter().any(|item| item.text == text);
+        assert_eq!(has("已自动暂停"), matches!(context, 3 | 4));
+        assert_eq!(has("正在桌面显示"), context <= 2);
+    }
     // Queue two different views of the same GLB. No stale frame can be
     // painted under the labels of a new view, even if the upload finishes late.
     app.action(Action::Page(Page::Guide));
@@ -288,6 +325,15 @@ fn welcome_and_preview_use_only_the_current_work() {
     assert!(image.pixels.chunks_exact(4).any(|px| px[3] > 0));
     ui.layout(&app);
     let rect = ui.picture.unwrap();
+    // Only unchanged drawing commands may reuse the surrounding UI.
+    assert_eq!(ui.repaint(&app, false), rect);
+    assert_eq!(ui.repaint(&app, true).w, ui.width);
+    let original = app.status.clone();
+    app.status = "检查文字变更".into();
+    assert_eq!(ui.repaint(&app, false).w, ui.width);
+    app.status = original;
+    assert_eq!(ui.repaint(&app, false).h, ui.height);
+    assert_eq!(ui.repaint(&app, false), rect);
     let pt = DVec2::new(rect.x as f64 + 50., rect.y as f64 + 50.);
     ui.event(&mut app, 1, pt, 0.);
     ui.event(&mut app, 0, pt + DVec2::X * 100., 0.);
@@ -422,4 +468,103 @@ fn shared_stride_can_drive_a_subset_until_a_landing() {
     assert!((anim.world[0].w_axis.x - 0.35).abs() < 1e-6);
     w["motion"]["clips"]["greet"]["strideSync"]["periodMs"] = json!(1001);
     assert!(a.edited(w).is_err());
+}
+
+/// A single triangle with a repeating fine checkerboard. A fraction of a
+/// pixel of motion should not change its average colour under minification.
+#[test]
+fn a_minified_texture_is_stable_under_subpixel_motion() {
+    let (mut g, mut body) = fixture();
+    let uv = [0f32, 0., 32., 0., 16., 32.];
+    g["bufferViews"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"buffer":0,"byteOffset":body.len(),"byteLength":24}));
+    body.extend(uv.into_iter().flat_map(f32::to_le_bytes));
+    g["accessors"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"bufferView":3,"componentType":5126,"type":"VEC2","count":3}));
+    let part = &mut g["meshes"][0]["primitives"][0];
+    part["attributes"]["TEXCOORD_0"] = json!(3);
+    part["material"] = json!(0);
+    let mut png = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut png, 16, 16);
+        enc.set_color(png::ColorType::Rgb);
+        let data = (0..256)
+            .flat_map(|i| [if (i + i / 16) % 2 == 0 { 0 } else { 255 }; 3])
+            .collect::<Vec<u8>>();
+        enc.write_header().unwrap().write_image_data(&data).unwrap();
+    }
+    g["bufferViews"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"buffer":0,"byteOffset":body.len(),"byteLength":png.len()}));
+    body.extend(png);
+    g["buffers"][0]["byteLength"] = json!(body.len());
+    body.resize(body.len().next_multiple_of(4), 0);
+    g["images"] = json!([{"bufferView":4,"mimeType":"image/png"}]);
+    g["textures"] = json!([{"source":0,"sampler":0}]);
+    g["materials"] = json!([{"doubleSided":true,"pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0.}}]);
+    let mut raster = Raster::default();
+    for mode in ["OPAQUE", "MASK"] {
+        g["materials"][0]["alphaMode"] = json!(mode);
+        for filter in [9987, 9729] {
+            g["samplers"] = json!([{"minFilter":filter,"magFilter":9729}]);
+            let model = Model::load(&glb(&g, &body)).unwrap();
+            let mut animator = Animator::new(&model);
+            let pose = Pose {
+                base: Track::manual(0, 0., true),
+                ..Pose::default()
+            };
+            animator.animate(&model, &[], pose, 0.);
+            let mut render = |dx| {
+                let mut view = View::new(164, 164);
+                view.offset.x = dx;
+                raster.draw(&model, &animator, pose, view);
+                let row = &raster.pixels[4 * (82 * 164 + 68)..4 * (82 * 164 + 96)];
+                assert!(row.chunks_exact(4).all(|p| p[3] == 255));
+                row.to_vec()
+            };
+            let diff = render(0.)
+                .iter()
+                .zip(render(0.14))
+                .map(|(a, b)| a.abs_diff(b))
+                .max()
+                .unwrap();
+            // An explicit non-mipmapped sampler is a positive control: it must
+            // still sample the full-resolution pattern selected by the author.
+            if filter == 9987 {
+                assert!(diff <= 1, "{mode}: {diff}");
+            } else {
+                assert!(diff > 10, "{mode}: {diff}");
+            }
+        }
+    }
+}
+
+#[test]
+fn coverage_smooths_thin_edges_without_darkening_transparent_pixels() {
+    let model = sample().model;
+    let mut animator = Animator::new(&model);
+    let pose = Pose {
+        base: Track::manual(0, 0., true),
+        ..Pose::default()
+    };
+    animator.animate(&model, &[], pose, 0.);
+    let mut raster = Raster::default();
+    raster.draw(&model, &animator, pose, View::new(164, 164));
+    let solid = raster.pixels.chunks_exact(4).find(|p| p[3] == 255).unwrap();
+    let mut edges = 0;
+    for p in raster
+        .pixels
+        .chunks_exact(4)
+        .filter(|p| p[3] > 0 && p[3] < 255)
+    {
+        edges += 1;
+        assert!(matches!(p[3], 64 | 128 | 191));
+        assert_eq!(&p[..3], &solid[..3]);
+    }
+    assert!(edges > 50);
 }

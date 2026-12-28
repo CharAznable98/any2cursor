@@ -25,7 +25,7 @@ static ID3D11VertexShader *vs;
 static ID3D11PixelShader *ps;
 static ID3D11InputLayout *attributes;
 static ID3D11Buffer *params,*bones;
-static ID3D11SamplerState *sampler[18];
+static ID3D11SamplerState *sampler[SAMPLER_COUNT];
 static ID3D11ShaderResourceView *textures[9];
 static ID3D11RasterizerState *raster[4];
 static ID3D11DepthStencilState *ztest[2];
@@ -135,7 +135,8 @@ bool pipeline(unsigned side){
     rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
     if(FAILED(dev->CreateBlendState(&desc,&blend)))return false;
     const BYTE white[]={255,255,255,255};
-    if(!gpu_texture(0,1,1,white))return false;
+    const BYTE *pixel=white;
+    if(!gpu_texture(0,1,1,1,&pixel))return false;
     unsigned count=0,zcount=0;
     samples=SUCCEEDED(dev->CheckMultisampleQualityLevels(format,4,&count))&&count&&
         SUCCEEDED(dev->CheckMultisampleQualityLevels(DXGI_FORMAT_D32_FLOAT,4,&zcount))&&zcount?4:1;
@@ -197,12 +198,16 @@ bool geometry(Geometry &g,const MeshDraw &d){
     return SUCCEEDED(dev->CreateBuffer(&desc,&data,&g.vertices));
 }
 bool sampling(unsigned i){
+    if(i>=SAMPLER_COUNT)return false;
     if(sampler[i])return true;
     const D3D11_TEXTURE_ADDRESS_MODE modes[]={D3D11_TEXTURE_ADDRESS_WRAP,D3D11_TEXTURE_ADDRESS_CLAMP,D3D11_TEXTURE_ADDRESS_MIRROR};
     D3D11_SAMPLER_DESC desc={};
-    desc.Filter=i>=9?D3D11_FILTER_MIN_MAG_MIP_POINT:D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+    const unsigned filter=i/9,mip=filter/4;
+    desc.Filter=D3D11_ENCODE_BASIC_FILTER((filter&2)?D3D11_FILTER_TYPE_POINT:D3D11_FILTER_TYPE_LINEAR,
+        (filter&1)?D3D11_FILTER_TYPE_POINT:D3D11_FILTER_TYPE_LINEAR,
+        mip==2?D3D11_FILTER_TYPE_LINEAR:D3D11_FILTER_TYPE_POINT,FALSE);
     desc.AddressU=modes[i%3];desc.AddressV=modes[i/3%3];desc.AddressW=modes[0];
-    desc.ComparisonFunc=D3D11_COMPARISON_NEVER;desc.MaxAnisotropy=1;desc.MaxLOD=0;
+    desc.ComparisonFunc=D3D11_COMPARISON_NEVER;desc.MaxAnisotropy=1;desc.MaxLOD=mip?D3D11_FLOAT32_MAX:0;
     return SUCCEEDED(dev->CreateSamplerState(&desc,&sampler[i]));
 }
 }
@@ -226,14 +231,20 @@ bool gpu_begin(uint32_t side,float alpha){
     ctx->OMSetBlendState(blend,nullptr,0xffffffff);
     return true;
 }
-bool gpu_texture(uint32_t id,uint32_t w,uint32_t h,const uint8_t *rgba){
+bool gpu_texture(uint32_t id,uint32_t w,uint32_t h,uint32_t levels,const uint8_t *const *rgba){
+    if(!levels||levels>MAX_LEVELS)return false;
     if(textures[id])return true;
     D3D11_TEXTURE2D_DESC d={};
-    d.Width=w;d.Height=h;d.ArraySize=d.MipLevels=d.SampleDesc.Count=1;
+    d.Width=w;d.Height=h;d.ArraySize=d.SampleDesc.Count=1;d.MipLevels=levels;
     d.Format=DXGI_FORMAT_R8G8B8A8_UNORM;d.Usage=D3D11_USAGE_IMMUTABLE;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA data={rgba,w*4,0};
+    D3D11_SUBRESOURCE_DATA data[MAX_LEVELS]={};
+    for(unsigned j=0;j<levels;j++){
+        data[j].pSysMem=rgba[j];
+        data[j].SysMemPitch=w*4;
+        if(w>1)w/=2;
+    }
     ID3D11Texture2D *tex=nullptr;
-    if(FAILED(dev->CreateTexture2D(&d,&data,&tex)))return false;
+    if(FAILED(dev->CreateTexture2D(&d,data,&tex)))return false;
     HRESULT status=dev->CreateShaderResourceView(tex,nullptr,&textures[id]);
     drop(tex);return SUCCEEDED(status);
 }

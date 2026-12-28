@@ -260,10 +260,7 @@ static LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
-int main(int argc,char **argv) {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    if (argc==2 && !strcmp(argv[1],"--restore"))
-        return SystemParametersInfoW(SPI_SETCURSORS,0,NULL,0) ? 0 : 1;
+int run_mouse_worker(void) {
     input=GetStdHandle(STD_INPUT_HANDLE); output=GetStdHandle(STD_OUTPUT_HANDLE);
     if (GetFileType(input)!=FILE_TYPE_PIPE || GetFileType(output)!=FILE_TYPE_PIPE) return 1;
     InitializeCriticalSection(&lock);

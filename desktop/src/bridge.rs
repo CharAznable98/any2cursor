@@ -51,19 +51,12 @@ fn cstring(text: &str) -> CString {
 }
 
 #[no_mangle]
-extern "C" fn a2c_start(
-    dir: *const c_char,
-    layout: *const c_char,
-    login: i32,
-    tray: bool,
-    now: f64,
-) -> bool {
+extern "C" fn a2c_start(dir: *const c_char, layout: *const c_char, login: i32, now: f64) -> bool {
     let Ok(screens) = Screen::layout(&string(layout)) else {
         return false;
     };
     let mut app = App::new(PathBuf::from(string(dir)), screens, now);
     app.login = login;
-    app.can_hide = tray;
     WINDOW.with(|s| {
         s.replace(Some(Desktop {
             app,
@@ -193,13 +186,12 @@ extern "C" fn a2c_message(text: *const c_char) {
             "pointer" => a.pointer = data.into(),
             "silent" => a.fail("无法播放提示音。"),
             "fault" => a.fail("无法继续显示角色。请暂停后再继续。"),
-            "tray-lost" => a.can_hide = false,
             _ => (),
         }
     })
 }
 #[no_mangle]
-extern "C" fn a2c_poll(now: f64, width: i32, height: i32, visible: bool) -> bool {
+extern "C" fn a2c_poll(now: f64, width: i32, height: i32, visible: bool) -> Rect {
     with(|d| {
         let p = &mut d.panel;
         d.app.now = now;
@@ -209,14 +201,16 @@ extern "C" fn a2c_poll(now: f64, width: i32, height: i32, visible: bool) -> bool
             d.app.dirty = true;
         }
         let area = if visible { p.area(&d.app) } else { None };
+        // Events can relayout hit targets before the window has painted.
+        // Never reduce damage for a pending input/resize invalidation.
+        let force_full = d.app.dirty;
         let repaint = d.app.refresh(area);
         d.sync_device();
         if visible && repaint {
-            d.panel.layout(&d.app);
-            true
+            d.panel.repaint(&d.app, force_full)
         } else {
             d.app.dirty = repaint;
-            false
+            Rect::default()
         }
     })
 }
@@ -245,15 +239,30 @@ extern "C" {
     fn play_audio(wav: *const u8, size: usize);
 }
 #[no_mangle]
-extern "C" fn a2c_paint(ctx: *mut c_void) {
+extern "C" fn a2c_paint(ctx: *mut c_void, dirty: Rect) {
     with(|d| {
         if d.panel.items.is_empty() {
             d.panel.layout(&d.app);
         }
         for item in &d.panel.items {
+            // Skip offscreen boxes, text and bitmaps. Clip commands must still be
+            // paired and a line stores its end point in the size fields.
+            let r = item.rect;
+            if item.kind <= 2
+                && (r.x > dirty.x + dirty.w + 2
+                    || r.x + r.w < dirty.x - 2
+                    || r.y > dirty.y + dirty.h + 2
+                    || r.y + r.h < dirty.y - 2)
+            {
+                continue;
+            }
             let text = cstring(&item.text);
             let (pixels, w, h) = if item.kind == 2 {
-                let image = d.app.preview.as_ref().map(|p| &p.picture);
+                let image = if item.style == crate::panel::IMPORT_ART {
+                    Some(crate::preview::import_art())
+                } else {
+                    d.app.preview.as_ref().map(|p| &p.picture)
+                };
                 let Some(r) = image.filter(|p| !p.pixels.is_empty()) else {
                     continue;
                 };
