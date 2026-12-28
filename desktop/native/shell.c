@@ -1,211 +1,113 @@
+// UI-thread coordination only. Session lock, manual pause and foreground
+// policy are independent. A temporary interruption must never persist a pause.
 #include "shell.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
+static bool running,sleeping,active,resting,hotkey,watching,covered,handling,started;
+static unsigned policy;
+static enum Context context;
+static char excluded[8193],applied,requested;
+static double last_tick;
+static int left,top,side;
+static unsigned pump_hz=60;
+unsigned actor_hz(void){return pump_hz;}
 
-static bool ready[2],running,sleeping;
-static unsigned in_flight;
-static double last_ack,last_tick;
-static char requested;
-static unsigned char *upload;
-static size_t length,capacity;
-static bool receiving;
-static const char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-enum { BLOCK=98304 };
-
-static void reset(void){
-    free(upload);upload=NULL;
-    capacity=length=0;receiving=false;
+void send_text(enum View from,const char *text){(void)from;a2c_message(text);}
+bool is_running(void){return active;}
+void actor_covered(bool value){
+    if(!active||value==covered)return;
+    covered=value;a2c_message(covered?"covered":"revealed");
 }
-
-static bool append(const char *text){
-    size_t n=strlen(text);
-    if(!receiving||!n||n%4||n>BLOCK*4/3)return false;
-    size_t bytes=n/4*3-(text[n-1]=='=')-(text[n-2]=='=');
-    if((text[n-2]=='='&&text[n-1]!='=')||length+bytes>MAX_BLOB)return false;
-    if(length+bytes>capacity){
-        size_t next=capacity*2+BLOCK;
-        if(next>MAX_BLOB)next=MAX_BLOB;
-        unsigned char *p=realloc(upload,next);
-        if(!p)return false;
-        capacity=next;upload=p;
-    }
-    static unsigned char decode[256];
-    if(!decode['B']){
-        memset(decode,255,sizeof decode);
-        for(int i=0;i<64;i++)decode[(unsigned char)alphabet[i]]=(unsigned char)i;
-    }
-    for(size_t i=0;i<n;i+=4){
-        unsigned v=0;
-        for(int j=0;j<4;j++){
-            unsigned pos=(unsigned char)text[i+j];
-            unsigned c=decode[pos];
-            if(pos=='='&&i+4==n&&j>=2)c=0;
-            if(c==255)return false;
-            v=(v<<6)|c;
-        }
-        upload[length++]=(unsigned char)(v>>16);
-        if(i+4<n||text[n-2]!='=')upload[length++]=(unsigned char)(v>>8);
-        if(i+4<n||text[n-1]!='=')upload[length++]=(unsigned char)v;
-    }
-    return true;
+static void rest(bool idle){
+    if(idle!=resting){resting=idle;idle_mode(idle);}
 }
-
-static void reply(unsigned id,enum Result result){
-    const char *answers[]={"error","ok","cancel","missing"};
-    char line[64];
-    snprintf(line,sizeof line,"reply %u %s",id,answers[result]);
-    send_text(PANEL,line);
+bool skip_unchanged(double now,double x,double y,bool events){
+    static double px,py;
+    if(events||x!=px||y!=py)rest(false);
+    px=x;py=y;return resting&&now-last_tick<80;
 }
-
-static enum Result parts(unsigned id,const unsigned char *bytes,size_t size){
-    char *text=malloc(BLOCK*4/3+64);
-    if(!text)return FAILURE;
-    while(size){
-        size_t n=size>BLOCK?BLOCK:size;
-        char *p=text+snprintf(text,64,"reply %u part ",id);
-        for(size_t i=0;i<n;i+=3){
-            unsigned v=((unsigned)bytes[i]<<16)|(i+1<n?bytes[i+1]<<8:0)|(i+2<n?bytes[i+2]:0);
-            *p++=alphabet[v>>18];*p++=alphabet[(v>>12)&63];
-            *p++=i+1<n?alphabet[(v>>6)&63]:'=';
-            *p++=i+2<n?alphabet[v&63]:'=';
-        }
-        *p=0;send_text(PANEL,text);
-        bytes+=n;size-=n;
-    }
-    free(text);
-    return OK;
-}
-
-static bool named(const char *path,const char *prefix,size_t digits,const char *suffix){
-    size_t n=strlen(prefix);
-    return strlen(path)==n+digits+strlen(suffix)&&!strncmp(path,prefix,n)&&
-        !strcmp(path+n+digits,suffix)&&strspn(path+n,digits==36?"0123456789abcdef-":"0123456789abcdef")==digits;
-}
-static size_t file_limit(const char *path){
-    if(!strcmp(path,"desktop.json"))return 1024*1024;
-    if(named(path,"models/",64,".glb"))return 32*1024*1024;
-    if(named(path,"manifests/",64,".json"))return 65536;
-    return 0;
-}
-static enum Result file_action(const char *cmd,unsigned id,const char *path){
-    enum Result result=FAILURE;
-    size_t limit=file_limit(path);
-    if(!strcmp(cmd,"read")||!strcmp(cmd,"backup")){
-        bool backup=!strcmp(cmd,"backup");
-        if(backup){
-            if(!named(path,"desktop-backup-",36,".json"))return FAILURE;
-            limit=1024*1024;
-        }
-        if(!limit)return FAILURE;
-        unsigned char *data=NULL;
-        size_t size=0;
-        result=read_local(backup?"desktop.json":path,&data,&size,limit);
-        if(result==OK)result=backup?write_local(path,data,size,true):parts(id,data,size);
-        free(data);
-    }else if(!strcmp(cmd,"delete")){
-        if(limit&&strcmp(path,"desktop.json"))result=delete_local(path);
-    }else if(receiving&&length){
-        // A modal save dialog may dispatch callbacks (including stop).
-        // Transfer ownership before entering a nested OS message loop.
-        unsigned char *data=upload;
-        size_t size=length;
-        upload=NULL;reset();
-        if(!strcmp(cmd,"write")&&size<=limit)result=write_local(path,data,size,false);
-        if(!strcmp(cmd,"export")){
-            if(!strcmp(path,"zip")||(!strcmp(path,"json")&&size<=65536)||(!strcmp(path,"glb")&&size<=32*1024*1024))
-                result=export_user(path,data,size,0);
-            else if(!strncmp(path,"folder-",7)){
-                char *end=NULL;
-                unsigned long n=strtoul(path+7,&end,10);
-                if(!*end&&n&&n<=65536&&n<size&&size-n<=32*1024*1024)
-                    result=export_user("folder",data,size,n);
-            }
-        }
-        free(data);
-    }
-    return result;
-}
-bool is_running(void){return running&&!sleeping;}
-bool can_tick(double now){
-    if(!is_running())return false;
-    if(in_flight&&now-last_ack>3500){actor_failed();return false;}
-    return in_flight<2;
-}
+bool can_tick(double now){(void)now;return active;}
 void tick_sent(double now,const char *packet){
+    struct Tick t;
+    if(!a2c_tick(now,packet,&t))return;
     last_tick=now;
-    if(!in_flight)last_ack=now;
-    in_flight++;
-    send_text(ACTOR,packet);
+    if(left!=t.x||top!=t.y||side!=t.side){
+        left=t.x;top=t.y;side=t.side;move_actor(left,top,side,side);
+    }
+    if(!covered&&t.draw)a2c_present(physical_side((unsigned)side));
+    if(pump_hz!=t.hz){
+        pump_hz=t.hz;
+        if(!resting&&!t.rest)idle_mode(false);
+    }
+    rest(t.rest);
 }
-void reset_ticks(void){in_flight=0;}
-void shutdown_actor(void){
-    running=false;in_flight=0;stop_actor();reset();
+void reset_ticks(void){rest(false);side=0;}
+void refresh_context(void){
+    const bool needed=running&&!sleeping&&((policy&(AVOID_TYPING|AVOID_MENU|PAUSE_FULLSCREEN))||*excluded);
+    if(needed!=watching){watching=needed;watch_context(watching);}
+    enum Context next=needed?desktop_context(policy,excluded):CLEAR;
+    if(next!=context){
+        char message[32];
+        snprintf(message,sizeof message,"context %d",(int)next);a2c_message(message);context=next;
+    }
+    const bool show=running&&!sleeping&&context!=FULL_SCREEN&&context!=EXCLUDED;
+    if(!show&&active){
+        active=false;resting=covered=false;side=0;stop_actor();
+        a2c_message("freeze");play_audio(NULL,0);
+    }else if(show&&(!active||applied!=requested)){
+        if(!active)a2c_message("rebase");
+        active=true;applied=requested;run_actor(applied);
+    }
 }
-void actor_failed(void){
-    shutdown_actor();
-    send_text(PANEL,"fault");
+void shortcut_pressed(void){
+    if(hotkey&&!sleeping){a2c_message("tray pause");dispatch();}
 }
-void suspend_actor(bool paused){
-    if(sleeping==paused)return;
-    sleeping=paused;
-    in_flight=0;
-    if(paused)stop_actor();
-    else if(running){send_text(ACTOR,"rebase");run_actor(requested);}
-    send_text(PANEL,paused?"sleep":"wake");
-}
-
-static void layout(bool boot){
-    char json[MAX_LAYOUT]={0},packet[MAX_LAYOUT+128];
-    displays(json,sizeof json);
-    snprintf(packet,sizeof packet,"screens %s",json);
-    send_text(ACTOR,packet);
-    if(boot)snprintf(packet,sizeof packet,"boot {\"platform\":\"%s\",\"canHide\":%s,\"screens\":%s}",
-        platform_name(),has_tray()?"true":"false",json);
-    send_text(PANEL,packet);
-}
+void shutdown_actor(void){running=false;refresh_context();}
+void actor_failed(void){shutdown_actor();a2c_message("fault");}
+void suspend_actor(bool paused){sleeping=paused;refresh_context();}
 void display_changed(void){
-    if(ready[PANEL]&&ready[ACTOR])layout(false);
+    char message[MAX_LAYOUT+16]="screens ";
+    displays(message+8,MAX_LAYOUT);a2c_message(message);reset_ticks();
 }
-void message(enum View from,const char *packet){
-    if((from!=ACTOR&&from!=PANEL)||!packet||strlen(packet)>MAX_PACKET)return;
-    if(!strcmp(packet,"ready")){
-        if(ready[from])return;
-        ready[from]=true;
-        if(ready[PANEL]&&ready[ACTOR])layout(true);
-        return;
+static void configure(const struct Request *r){
+    const bool loaded=(r->b&1)!=0,paused=(r->b&2)!=0;
+    requested=(r->b>>2)==1?'A':(r->b>>2)==2?'X':'S';
+    policy=(unsigned)r->a;
+    snprintf(excluded,sizeof excluded,"%s",r->text);
+    bool wants=loaded&&(policy&SHORTCUT);
+    if(hotkey!=wants){
+        bool ok=shortcut(wants);hotkey=wants&&ok;
+        a2c_message(ok?"permission ok":"permission denied");
     }
-    if(!ready[from])return;
-    if(from==ACTOR){
-        int x,y,w,h;
-        unsigned n;
-        if(!strcmp(packet,"drawn")){if(in_flight)in_flight--;last_ack=last_tick;}
-        else if(!strcmp(packet,"fault"))actor_failed();
-        else if(sscanf(packet,"prepared %u",&n)==1||sscanf(packet,"rejected %u",&n)==1)send_text(PANEL,packet);
-        else if(is_running()&&sscanf(packet,"bounds %d %d %d %d",&x,&y,&w,&h)==4&&
-                x>=-1000000&&x<=1000000&&y>=-1000000&&y<=1000000&&w>0&&w<=4096&&h>0&&h<=4096)
-            move_actor(x,y,w,h);
-        return;
+    menu_state(loaded,paused,requested!='S');
+    running=loaded&&!paused;refresh_context();reset_ticks();
+}
+void dispatch(void){
+    // Native modal loops may dispatch paint and timer events recursively.
+    // Keep the request's borrowed bytes alive until the dialog returns.
+    if(handling||!started)return;
+    handling=true;
+    struct Request r;
+    while(started&&a2c_next(&r)){
+        switch(r.op){
+            case CONFIG:configure(&r);break;
+            case LOGIN:{
+                char response[32];
+                snprintf(response,sizeof response,"login %d",(int)login_item(r.a));a2c_message(response);break;
+            }
+            case CHIME:play_audio(r.data,r.size);break;
+            case WINDOW_CMD:window_action(r.a?"quit":"hide");break;
+            default:dialog_request(&r);break;
+        }
     }
-    if(!strncmp(packet,"actor ",6)){
-        send_text(ACTOR,packet+6);return;
-    }
-    if(!strcmp(packet,"stop")){shutdown_actor();return;}
-    if(!strncmp(packet,"run ",4)){
-        char style=!strcmp(packet+4,"amber")?'A':!strcmp(packet+4,"crosshair")?'X':'S';
-        bool change=!running||requested!=style;
-        requested=style;running=true;
-        if(change&&!sleeping)run_actor(requested);
-        return;
-    }
-    int a,b,c;
-    if(sscanf(packet,"menu %d %d %d",&a,&b,&c)==3){menu_state(a,b,c);return;}
-    if(!strcmp(packet,"show")||!strcmp(packet,"hide")||!strcmp(packet,"editor")||
-       !strcmp(packet,"back")||!strcmp(packet,"quit")){window_action(packet);return;}
-    if(!strcmp(packet,"begin")){reset();receiving=true;return;}
-    if(!strncmp(packet,"append ",7)){if(!append(packet+7))reset();return;}
-    char command[16],path[128],extra;
-    unsigned id;
-    if(sscanf(packet,"%15s %u %127s %c",command,&id,path,&extra)==3)
-        reply(id,file_action(command,id,path));
+    handling=false;
+}
+bool start_core(const char *dir,bool tray,double now){
+    char layout[MAX_LAYOUT]={0};displays(layout,sizeof layout);
+    started=a2c_start(dir,layout,(int)login_item(-1),tray,now);
+    dispatch();return started;
+}
+void stop_core(void){
+    if(!started)return;
+    started=false;shortcut(false);shutdown_actor();play_audio(NULL,0);gpu_close();a2c_stop();
 }

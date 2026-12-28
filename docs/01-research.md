@@ -31,7 +31,7 @@
 
 ## 桌面适配选择
 
-预览与桌面共用 [Three.js GLTFLoader](https://github.com/mrdoob/three.js/blob/dev/examples/jsm/loaders/GLTFLoader.js) 和规则引擎。为把每个应用包及解压后的文件合计控制在 5 MB 内，Windows 通过 [WebView2](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution) 使用系统运行时，macOS 通过 [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview) 使用系统 WebKit。平台窗口负责穿透、置顶和 DPI 换算。作品只依赖模型与互动清单。具体实现与验收范围见[桌面应用](07-desktop.md)。
+独立网页工具用 [Three.js GLTFLoader](https://github.com/mrdoob/three.js/blob/dev/examples/jsm/loaders/GLTFLoader.js) 预览。桌面端采用 Rust 运行库、Windows Direct3D 11 和 macOS Metal，详见[桌面运行说明](07-desktop.md)。两端通过相同输入与采样时刻对照规则结果和顶点姿势。
 
 | 平台 | 位置和事件候选 | 透明窗口与风险 |
 |---|---|---|

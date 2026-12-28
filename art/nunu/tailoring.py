@@ -80,7 +80,8 @@ def rest(name):
 # All one-shots return to the same neutral pose. Cyclic poses close on
 # themselves. A cubic step is used to hold a shape without visible jitter.
 lengths={'idle':4.8,'follow':14/30,'pat':1.9,'wave':2.0,'lucky':3.2,'dizzy':2.8,'doze':4.8,'fall':2.2,
-         'punchLeft':18/30,'punchRight':18/30}
+         'punchLeft':18/30,'punchRight':18/30,'walk':24/30,'brake':14/30,
+         'turn':12/30,'polish':4.2,'stash':.9,'stretch':2.4,'wake':.8}
 
 # Frame, forward pitch, head pitch relative to the neck, arm extension,
 # splay and delayed plait swing. +X pitches the local +Z face into the
@@ -148,6 +149,23 @@ jab=PchipInterpolator([0,2,3,5,6,7,8,10,13,15,18],[
     [ 0., .91, .18,  .74], [.1,.46, 0., -.07], [.29,.04,0.,-.46],
     [ .07, .09, 0.,  .15], [ 0., 0., 0.,  0.]],axis=0)
 
+# At the normal follow yaw, an authored Z displacement projects to
+# sin(yaw) times that distance on screen. During contact, cancel the root's
+# lateral sway and travel backwards at the work's exact cycle distance.
+# Both contacts centre on phases 0 (R) and 0.5 (L), also in the airier run.
+def step_foot(s,phase,running,sway):
+    offset=(phase/(2*pi)+(0 if s>0 else .5))%1-.5
+    half_contact=1/14 if running else .25
+    distance=(1.75 if running else .44)*406.4/sin(.94)
+    if abs(offset)<=half_contact:
+        z=-offset*distance
+        lift=0.
+    else:
+        progress=(abs(offset)-half_contact)/(.5-half_contact)
+        z=-np.sign(offset)*half_contact*distance*cos(progress*pi/2)
+        lift=sin(progress*pi/2)**2
+    return [-sway+1.5*s*lift,(17 if running else 12)*lift,z]
+
 def cycle(clip,t):
     d=lengths[clip]
     phase=2*pi*t/d
@@ -175,6 +193,25 @@ def cycle(clip,t):
         swish=1.25*sin(phase-.3)
         blinked=max(blink(1.45),blink(3.66),blink(3.95,.085))
         mouth=.1*breath
+    elif clip=='walk':
+        # Left toe at its forward extreme one quarter of the way through
+        # both gaits. Only the swing foot lifts. There is no flight phase.
+        stride=sin(phase)
+        stamp=cos(phase)
+        sway=6.5*stamp
+        lean=-2.7*stamp
+        roll=2.1*cos(phase-.63)
+        yaw=-3.8*stride
+        nod=.8+1.75*cos(phase*2-.54)
+        bob=-1.9*cos(phase*2-.8)
+        swish=5.1*sin(phase-.9)
+        breath=-.21*cos(phase*2-.34)
+        pitch=2.3
+        twist=4.4*stride
+        for s in (-1,1):
+            feet[s]=step_foot(s,phase,False,sway)
+            arms[s]=[3,-20+26*s*stride,-12-10*s*cos(phase-.65)]
+            move('Sleeve.'+side(s),0,0,6-6*s*stride)
     elif clip=='follow':
         # Two alternating foot contacts and two suspension phases. Sleeves
         # counter-swing against the leading foot. The head and plaits lag.
@@ -192,9 +229,35 @@ def cycle(clip,t):
         mouth=.42
         turn('Coat',6.5,6.8*stride,lean)
         for s in (-1,1):
-            feet[s]=[2*s*stride,9*max(0,-s*stamp)-5*stride**2,28*s*stride]
+            feet[s]=step_foot(s,phase,True,sway)
             arms[s]=[8,-16+45*s*stride,-14-22*s*cos(phase-.65)]
             move('Sleeve.'+side(s),0,0,10-10*s*stride)
+    elif clip=='brake':
+        # Both feet land. The heavy head keeps going and the plaits swing
+        # back only after the shoulders have started straightening.
+        r=window(0,.10,.12,.43)
+        catch=window(.14,.27,.29,d)
+        pitch=10*r-5*catch
+        nod=7*r-8*catch
+        bob=-6*r
+        squash=.82*r
+        swish=-19*window(.045,.18,.2,d)+6*catch
+        mouth=-.28*r
+        for s in (-1,1):
+            feet[s]=[3*s*r,0,17*s*r]
+            arms[s]=[0,-50*r,14*r-8*catch]
+    elif clip=='turn':
+        r=window(0,.11,.18,d)
+        # Author the glance in character space. The engine turns the parent.
+        nod=3*r
+        yaw=10*r
+        roll=-6*r
+        twist=-5*r
+        swish=12*window(.04,.18,.22,d)
+        squash=.35*r
+        feet[1]=[0,5*r,12*r]
+        arms[1]=[2*r,-30*r,8*r]
+        arms[-1]=[0,-16*r,-7*r]
     elif clip=='fall':
         angle,nod,reach,splay,swish=trip(t*30)
         lying=window(.29,.49,1.49,1.77)
@@ -301,6 +364,70 @@ def cycle(clip,t):
         turn('Coin',-3*r,3.7*sin(phase*2)*r,-10*coin+5*sin(phase*2)*r)
         scale=.12+.88*coin+.105*gauss(.526,.092)
         size('Coin',scale,scale,scale)
+    elif clip=='polish':
+        # A felt coin, supported in the left sleeve. The other mitt rubs
+        # it in little arcs, then she holds it up to inspect the shine.
+        r=window(.09,.61,3.45,4.15)
+        rub=window(.63,.87,2.41,2.66)
+        show=window(2.57,2.93,3.30,3.73)
+        wipe=2*pi*(t-.63)*1.85
+        glow=window(2.64,2.91,3.41,3.64)
+        blinked=max(blink(.43),blink(1.77),blink(3.82))
+        nod=9*r-12*show+1.65*sin(wipe)*rub
+        yaw=7*r-13*show
+        roll=-5*r+8*show
+        mouth=.55*r+.6*show
+        swish=-3*r+3*sin(wipe-.56)*rub
+        bob=-3*r+3.5*show
+        for s in (-1,1):
+            moving=rub if s<0 else 0
+            arms[s]=[6*r,-72*r+13*cos(wipe)*moving,-38*r+18*sin(wipe)*moving+11*show]
+            move('Sleeve.'+side(s),-s*5*r+7*sin(wipe)*moving,-2*r+9*show,16*r+8*moving)
+            size('Sleeve.'+side(s),1+.23*r+.11*moving,1,1)
+        move('Coin',7*r-9*show,-19*r+19*show+1.7*cos(wipe)*rub,-82*(1-r))
+        turn('Coin',-4*r,8*r-15*show,-14*r+26*show+5*cos(wipe)*rub)
+        size('Coin',*([.12+.75*r+.11*show]*3))
+    elif clip=='stash':
+        # Sweep the coin around the side before tucking it behind the coat.
+        r=window(0,.085,.63,d)
+        grab=window(0,.067,.24,.58)
+        sideward=window(.07,.235,.34,.55)
+        back=window(.22,.48,.53,d)
+        blinked=blink(.44,.09)
+        yaw=-17*sideward+12*back
+        roll=-10*sideward+7*back
+        twist=-17*sideward
+        nod=-6*r+10*back
+        mouth=-.68*r
+        swish=17*sideward-14*back
+        for s in (-1,1):
+            arms[s]=[3*r,-70*grab+60*back,-34*r+22*sideward]
+            move('Sleeve.'+side(s),4*r,-6*back,14*grab-23*back)
+        move('Coin',9*grab+105*sideward,-14*r,-82+82*grab-66*back)
+        turn('Coin',-7*r,55*sideward,-13*grab+38*sideward)
+        size('Coin',*([.12+.76*window(0,.07,.40,.51)]*3))
+    elif clip=='stretch':
+        r=window(0,.7,1.5,2.38)
+        close=window(.26,.46,1.54,1.86)
+        hide['Rest']=window(.36,.45,1.56,1.74)
+        lean=5*sin(phase)*r
+        nod=-11*r+7*window(1.52,1.98,2.04,d)
+        roll=6*sin(phase-.35)*r
+        yaw=3*r
+        breath=1.4*r
+        mouth=1.7*r
+        swish=4*sin(phase*2)*r
+        for s in (-1,1):
+            arms[s]=[8*r,-38*r,42*r+6*sin(phase*2)*r]
+            move('Sleeve.'+side(s),3*s*r,13*r,24*r)
+    elif clip=='wake':
+        r=window(0,.14,.32,d)
+        blinked=max(blink(.15,.13),blink(.39,.084))
+        nod=9*r-11*window(.20,.35,.4,.72)
+        roll=4*sin(phase)*r
+        swish=-6*sin(phase-.61)*r
+        mouth=.48*r
+        for s in (-1,1):arms[s]=[3*r,-37*r,-14*r]
     elif clip=='dizzy':
         r=window(0,.23,2.05,2.76)
         hide['Swirl']=window(.101,.166,2.265,2.335)
@@ -345,7 +472,8 @@ def cycle(clip,t):
         x,y,z=arms[s]
         turn('Sleeve'+end,x,s*y,s*(z+1.62*breath),True)
         move('Foot'+end,*feet[s])
-        turn('Foot'+end,feet[s][2]*(-.91 if clip=='follow' else .91),0,s*feet[s][1]*.25)
+        toe=feet[s][2]*(-.032*feet[s][1] if clip in ('walk','follow') else .91)
+        turn('Foot'+end,toe,0,s*feet[s][1]*.25)
         if clip=='follow':size('Foot'+end,1.09,1.13,1.11)
         # Counter-rotate with the head, retaining the weight of the braid.
         trail=(13+6*sin(phase*2-.7)) if clip=='follow' else 0
@@ -366,7 +494,7 @@ def cycle(clip,t):
         size('Gleam'+end,*([.1+(star-.1)*glow]*3))
         turn('Gleam'+end,0,0,s*19*sin(phase*4)*glow)
     for key,f in hide.items():move(key,0,0,-TUCK*(1-f))
-    if clip!='lucky':
+    if clip not in ('lucky','polish','stash'):
         move('Coin',0,0,-82)
         size('Coin',.12,.12,.12)
     if clip=='fall':
@@ -374,7 +502,10 @@ def cycle(clip,t):
         displacement=window(0,.08,2.08,2.2)*(bounce*unit-floor_height(out))
         out['Root','translation'][1]+=displacement
     elif clip=='follow':
-        out['Root','translation'][1]+=12*stride**2*unit-floor_height(out)
+        flight=max(0,(abs(stride)-sin(pi/7))/(1-sin(pi/7)))
+        out['Root','translation'][1]+=12*flight*unit-floor_height(out)
+    elif clip=='walk':
+        out['Root','translation'][1]-=floor_height(out)
     return out
 
 def upgate(n):

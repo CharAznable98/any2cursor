@@ -81,3 +81,8 @@ dialog form{display:grid;grid-template-rows:auto minmax(0,1fr) auto;max-height:9
 .regionSettings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px}
 .regionSettings label:first-child{grid-column:1/-1}
 @media(max-width:520px){.regionForm{grid-template-columns:minmax(0,1fr);gap:10px}.regionForm canvas{justify-self:center}}
+.footActions{display:grid;gap:6px}
+.boneList{display:grid;grid-template-columns:repeat(auto-fit,minmax(143px,1fr));gap:5px 10px;max-height:156px;overflow:auto;padding:8px;border:1px solid var(--rule);border-radius:10px}
+.boneList label{display:flex;gap:7px;align-items:center;min-width:0;cursor:pointer;font-size:13px}
+.boneList span{overflow-wrap:anywhere}
+#editBody .boneList input{flex:none;width:16px;height:16px;margin:0;accent-color:#1b7060}

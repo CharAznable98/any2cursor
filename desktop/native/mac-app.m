@@ -2,15 +2,17 @@
 #import "appkit-abi.h"
 #else
 #import <AppKit/AppKit.h>
-#import <WebKit/WebKit.h>
+#import <Carbon/Carbon.h>
+#import <ServiceManagement/ServiceManagement.h>
 #endif
-#include "storage-posix.h"
+#include "mac-panel.h"
 #include "mac-input.h"
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
-@interface Desktop : NSObject <NSApplicationDelegate,NSWindowDelegate,WKUIDelegate,WKNavigationDelegate,WKScriptMessageHandler>
+@interface Desktop : NSObject <NSApplicationDelegate,NSWindowDelegate>
 @end
 @interface Overlay : NSPanel
 @end
@@ -23,30 +25,134 @@
 
 static Desktop *delegate;
 static NSApplication *app;
-static NSWindow *panel;
-static NSPanel *actor;
-static WKWebView *pages[2];
-static NSString *documents[2],*ui;
-static NSTimer *timer;
+NSWindow *panel;
+NSPanel *actor;
+NSView *actorView;
+static NSString *resources;
+static NSTimer *timer,*watch;
 static NSStatusItem *tray;
 static NSMenuItem *editItem,*pauseItem,*restoreItem;
-static NSRect box,oldPanel;
+static NSRect box;
 static double top;
-static BOOL editing,dialog,shown,closing,navigated[2];
-static unsigned readyViews,suspensions;
+BOOL dialog;
+static BOOL shown,closing;
+static unsigned suspensions;
+static EventHotKeyRef toggle;
+static EventHandlerRef toggleHandler;
 
-const char *platform_name(void){return "darwin";}
-bool has_tray(void){return tray!=nil;}
-void send_text(enum View to,const char *text){
-    if(!pages[to]||closing)return;
-    // Quote with the system JSON encoder. Model names are data, including
-    // quotes, Unicode, backslashes and any would-be script delimiters.
-    NSString *value=[NSString stringWithUTF8String:text];
-    if(!value)return;
-    NSData *json=[NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingFragmentsAllowed error:NULL];
-    NSString *literal=[[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] autorelease];
-    [pages[to] evaluateJavaScript:[NSString stringWithFormat:@"window.a2cReceive(%@)",literal] completionHandler:nil];
+enum LoginState login_item(int change){
+    SMAppService *service=[SMAppService mainAppService];
+    if(!service)return LOGIN_BLOCKED;
+    if(change==1&&[service status]!=SMAppServiceStatusEnabled&&![service registerAndReturnError:NULL]&&
+        [service status]!=SMAppServiceStatusRequiresApproval)return LOGIN_BLOCKED;
+    if(!change&&[service status]!=SMAppServiceStatusNotRegistered&&![service unregisterAndReturnError:NULL])
+        return LOGIN_BLOCKED;
+    switch([service status]){
+        case SMAppServiceStatusEnabled:return LOGIN_ON;
+        case SMAppServiceStatusNotRegistered:return LOGIN_OFF;
+        case SMAppServiceStatusRequiresApproval:return LOGIN_APPROVAL;
+        default:return LOGIN_BLOCKED;
+    }
 }
+void watch_context(bool on){
+    [watch invalidate];watch=nil;
+    if(on)watch=[NSTimer scheduledTimerWithTimeInterval:.2 target:delegate selector:@selector(watch:) userInfo:nil repeats:YES];
+}
+static OSStatus pressed(EventHandlerCallRef call,EventRef event,void *unused){
+    (void)call;(void)unused;
+    EventHotKeyID id={0,0};
+    if(GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof id,NULL,&id)||
+       id.signature!=0x41324352||id.id!=1)return eventNotHandledErr;
+    shortcut_pressed();return 0;
+}
+bool shortcut(bool on){
+    if(!on){
+        if(toggle)UnregisterEventHotKey(toggle);
+        if(toggleHandler)RemoveEventHandler(toggleHandler);
+        toggle=NULL;toggleHandler=NULL;return true;
+    }
+    EventTypeSpec type={kEventClassKeyboard,kEventHotKeyPressed};
+    EventHotKeyID key={0x41324352,1};
+    EventTargetRef target=GetApplicationEventTarget();
+    if(InstallEventHandler(target,pressed,1,&type,NULL,&toggleHandler)||
+       RegisterEventHotKey(kVK_ANSI_A,controlKey|optionKey|shiftKey,key,target,0,&toggle)){
+        shortcut(false);return false;
+    }
+    return true;
+}
+
+// Quartz window metadata is available without recording the screen. Inspect
+// only PID, layer and bounds. Ignore window titles and desktop elements.
+static enum Context window_context(int pid,unsigned flags){
+    static int previous;
+    static unsigned checks;
+    static enum Context cached;
+    static double until;
+    const double now=CFAbsoluteTimeGetCurrent();
+    if(pid==previous&&checks==flags&&now<until&&until-now<.5)return cached;
+    previous=pid;checks=flags;
+    until=now+.38;
+    NSArray *windows=[(NSArray *)CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|
+        kCGWindowListExcludeDesktopElements,kCGNullWindowID) autorelease];
+    NSArray *screens=[NSScreen screens];
+    bool menu=false;
+    for(NSUInteger i=0;i<[windows count];i++){
+        NSDictionary *window=[windows objectAtIndex:i];
+        if([[window objectForKey:(NSString *)kCGWindowOwnerPID] intValue]!=pid)continue;
+        int layer=[[window objectForKey:(NSString *)kCGWindowLayer] intValue];
+        if((flags&AVOID_MENU)&&layer==101)menu=true;
+        if(layer||!(flags&PAUSE_FULLSCREEN))continue;
+        NSDictionary *box=[window objectForKey:(NSString *)kCGWindowBounds];
+        double x=[[box objectForKey:@"X"] doubleValue],y=[[box objectForKey:@"Y"] doubleValue];
+        double w=[[box objectForKey:@"Width"] doubleValue],h=[[box objectForKey:@"Height"] doubleValue];
+        for(NSUInteger j=0;j<[screens count];j++){
+            NSRect f=[[screens objectAtIndex:j] frame];
+            if(x<=f.origin.x&&y<=top-f.origin.y-f.size.height&&x+w>=f.origin.x+f.size.width&&y+h>=top-f.origin.y)
+                return cached=FULL_SCREEN;
+        }
+        // Only the foremost regular window counts, never one behind it.
+        break;
+    }
+    if(menu)until=now;
+    return cached=menu?MENU_BUSY:CLEAR;
+}
+enum Context desktop_context(unsigned flags,const char *excluded){
+    NSRunningApplication *front=[[NSWorkspace sharedWorkspace] frontmostApplication];
+    int pid=[front processIdentifier];
+    if(pid<=0||pid==getpid())return CLEAR;
+    if(*excluded){
+        NSArray *names=[[NSString stringWithUTF8String:excluded] componentsSeparatedByString:@"|"];
+        for(NSUInteger i=0;i<[names count];i++){
+            NSString *name=[names objectAtIndex:i];
+            if(([front bundleIdentifier]&&![name caseInsensitiveCompare:[front bundleIdentifier]])||
+               ([front localizedName]&&![name caseInsensitiveCompare:[front localizedName]]))return EXCLUDED;
+        }
+    }
+    if(flags&(PAUSE_FULLSCREEN|AVOID_MENU)){
+        enum Context current=window_context(pid,flags);
+        if(current!=CLEAR)return current;
+    }
+    if(flags&AVOID_MENU){
+        NSPoint p=[NSEvent mouseLocation];
+        NSArray *screens=[NSScreen screens];
+        for(NSUInteger i=0;i<[screens count];i++){
+            NSRect rect=[[screens objectAtIndex:i] frame];
+            const double edge=rect.origin.y+rect.size.height;
+            if(p.x>=rect.origin.x&&p.x<rect.origin.x+rect.size.width&&p.y<=edge&&
+               p.y>edge-[[NSStatusBar systemStatusBar] thickness])return MENU_BUSY;
+        }
+        if(([NSEvent pressedMouseButtons]&1)&&[[NSCursor currentSystemCursor] isEqual:[NSCursor IBeamCursor]])return MENU_BUSY;
+    }
+    if(flags&AVOID_TYPING){
+        // No keyboard monitor. The system reports elapsed times only.
+        double age=CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState,kCGEventKeyDown);
+        if(age>=0&&age<1.0&&age<CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState,kCGEventMouseMoved)
+           &&age<CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState,kCGEventLeftMouseDown)
+           &&![NSEvent pressedMouseButtons])return TYPING;
+    }
+    return CLEAR;
+}
+
 void displays(char *out,size_t capacity){
     NSArray *screens=[NSScreen screens];
     size_t pos=1;
@@ -64,34 +170,52 @@ void displays(char *out,size_t capacity){
     strcpy(out+pos,"]");
 }
 static void present(BOOL changed){
-    BOOL visible=is_running()&&box.size.width>0&&!dialog;
-    if(visible&&[panel isKeyWindow]&&[panel isVisible]&&![panel isMiniaturized]){
+    BOOL blocked=dialog;
+    if(is_running()&&[panel isKeyWindow]&&[panel isVisible]&&![panel isMiniaturized]){
         NSRect p=[panel frame];
-        if(p.origin.x<box.origin.x+box.size.width&&box.origin.x<p.origin.x+p.size.width&&
-           p.origin.y<box.origin.y+box.size.height&&box.origin.y<p.origin.y+p.size.height)visible=NO;
+        NSPoint cursor=[NSEvent mouseLocation];
+        if((p.origin.x<box.origin.x+box.size.width&&box.origin.x<p.origin.x+p.size.width&&
+            p.origin.y<box.origin.y+box.size.height&&box.origin.y<p.origin.y+p.size.height)||
+           (cursor.x>=p.origin.x&&cursor.x<p.origin.x+p.size.width&&
+            cursor.y>=p.origin.y&&cursor.y<p.origin.y+p.size.height))blocked=YES;
     }
+    actor_covered(blocked);
+    BOOL visible=is_running()&&box.size.width>0&&!blocked;
     if(visible){
         if(changed||!shown)[actor setFrame:box display:NO];
         if(!shown)[actor orderFrontRegardless];
     }else if(shown)[actor orderOut:nil];
     shown=visible;
 }
+void set_dialog(BOOL open){
+    dialog=open;
+    present(NO);
+}
+unsigned physical_side(unsigned side){
+    double scale=[actor backingScaleFactor];
+    return (unsigned)(side*(scale>0?scale:1)+0.5);
+}
 void move_actor(int x,int y,int w,int h){
     box=NSMakeRect(x,top-y-h,w,h);present(YES);
 }
 void run_actor(char style){
-    NSString *icon=[ui stringByAppendingPathComponent:style=='A'?@"images/amber.png":@"images/crosshair.png"];
+    NSString *icon=[resources stringByAppendingPathComponent:style=='A'?@"images/amber.png":@"images/crosshair.png"];
     start_input(style,[icon fileSystemRepresentation]);
-    if(!timer)timer=[NSTimer scheduledTimerWithTimeInterval:1.0/60 target:delegate selector:@selector(frame:) userInfo:nil repeats:YES];
+    if(!timer)timer=[NSTimer scheduledTimerWithTimeInterval:1.0/actor_hz() target:delegate selector:@selector(frame:) userInfo:nil repeats:YES];
 }
 void stop_actor(void){
     [timer invalidate];timer=nil;
     stop_input();box.size.width=0;present(NO);
 }
+void idle_mode(bool idle){
+    if(!timer)return;
+    [timer invalidate];
+    timer=[NSTimer scheduledTimerWithTimeInterval:idle?1.0/30:1.0/actor_hz() target:delegate selector:@selector(frame:) userInfo:nil repeats:YES];
+}
 static void show(void){
     [app activateIgnoringOtherApps:YES];
     if([panel isMiniaturized])[panel deminiaturize:nil];
-    [panel makeKeyAndOrderFront:nil];
+    [panel makeKeyAndOrderFront:nil];poll_panel();
 }
 static void place_panel(double width,double height){
     NSScreen *screen=[panel screen]?:[NSScreen mainScreen];
@@ -108,11 +232,6 @@ void window_action(const char *action){
     if(!strcmp(action,"quit"))[app terminate:nil];
     if(!strcmp(action,"show"))show();
     if(!strcmp(action,"hide"))[panel orderOut:nil];
-    if(!strcmp(action,"editor")&&!editing){
-        oldPanel=[panel frame];editing=YES;
-        place_panel(1220,900);
-    }
-    if(!strcmp(action,"back")&&editing){[panel setFrame:oldPanel display:YES];editing=NO;}
 }
 void menu_state(bool loaded,bool paused,bool styled){
     [editItem setEnabled:loaded];[pauseItem setEnabled:loaded];
@@ -139,7 +258,7 @@ static void menus(void){
     [[bar addItemWithTitle:@"编辑" action:NULL keyEquivalent:@""] setSubmenu:edit];
     [app setMainMenu:bar];
     tray=[[[NSStatusBar systemStatusBar] statusItemWithLength:-1] retain];
-    NSImage *icon=[[NSImage alloc] initWithContentsOfFile:[ui stringByAppendingPathComponent:@"images/trayTemplate@2x.png"]];
+    NSImage *icon=[[NSImage alloc] initWithContentsOfFile:[resources stringByAppendingPathComponent:@"images/trayTemplate@2x.png"]];
     [icon setTemplate:YES];[icon setSize:NSMakeSize(18,18)];
     [[tray button] setImage:icon];[icon release];
     NSMenu *menu=[[NSMenu alloc] initWithTitle:@"Any2Cursor"];
@@ -155,48 +274,6 @@ static void menus(void){
     [tray setMenu:menu];
     [menu release];[standard release];[edit release];[bar release];
 }
-enum Result export_user(const char *kind,const unsigned char *data,size_t size,size_t split){
-    if(dialog)return FAILURE;
-    dialog=YES;present(NO);
-    enum Result result=CANCEL;
-    if(split){
-        NSOpenPanel *picker=[NSOpenPanel openPanel];
-        [picker setCanChooseFiles:NO];[picker setCanChooseDirectories:YES];
-        [picker setTitle:@"选择作品导出位置"];
-        if([picker runModal]==NSModalResponseOK)
-            result=save_folder([[[picker URL] path] fileSystemRepresentation],data,size,split)?OK:FAILURE;
-    }else{
-        NSSavePanel *picker=[NSSavePanel savePanel];
-        [picker setNameFieldStringValue:!strcmp(kind,"zip")?@"Any2Cursor.zip":!strcmp(kind,"json")?@"manifest.json":@"model.glb"];
-        if([picker runModal]==NSModalResponseOK){
-            NSString *path=[[picker URL] path];
-            result=[[[path pathExtension] lowercaseString] isEqualToString:[NSString stringWithUTF8String:kind]]&&
-                save_bytes([path fileSystemRepresentation],data,size,false)?OK:FAILURE;
-        }
-    }
-    dialog=NO;reset_ticks();present(NO);return result;
-}
-
-static void load_view(enum View role,NSWindow *window){
-    WKWebViewConfiguration *config=[[WKWebViewConfiguration alloc] init];
-    [[config preferences] setJavaScriptCanOpenWindowsAutomatically:NO];
-    if([[config preferences] respondsToSelector:NSSelectorFromString(@"setInactiveSchedulingPolicy:")])
-        [[config preferences] setValue:[NSNumber numberWithInteger:2] forKey:@"inactiveSchedulingPolicy"];
-    [[config userContentController] addScriptMessageHandler:delegate name:@"a2c"];
-    WKWebView *view=[[WKWebView alloc] initWithFrame:[[window contentView] bounds] configuration:config];
-    [config release];
-    pages[role]=view;
-    [view setUIDelegate:delegate];[view setNavigationDelegate:delegate];
-    if(role==ACTOR){
-        [view setUnderPageBackgroundColor:[NSColor clearColor]];
-        // macOS WebKit also paints a default page backing on older systems.
-        if([view respondsToSelector:NSSelectorFromString(@"_setDrawsBackground:")])
-            [view setValue:[NSNumber numberWithBool:NO] forKey:@"drawsBackground"];
-    }
-    [window setContentView:view];
-    documents[role]=[[ui stringByAppendingPathComponent:role==ACTOR?@"overlay.html":@"panel.html"] retain];
-    [view loadFileURL:[NSURL fileURLWithPath:documents[role]] allowingReadAccessToURL:[NSURL fileURLWithPath:ui]];
-}
 static void sleep_flag(unsigned bit,BOOL on){
     if(on)suspensions|=bit;else suspensions&=~bit;
     suspend_actor(suspensions!=0);
@@ -206,7 +283,7 @@ static void fatal(void){
     closing=YES;shutdown_actor();
     NSAlert *alert=[[NSAlert alloc] init];
     [alert setMessageText:@"Any2Cursor 无法继续运行"];
-    [alert setInformativeText:@"请确认应用程序完整、系统 WebKit 可用并且有权保存本地作品。"];
+    [alert setInformativeText:@"请确认已完整解压应用程序并且有权保存本地作品。"];
     [alert runModal];[alert release];
     [app terminate:nil];
 }
@@ -217,14 +294,13 @@ static void fatal(void){
     if(![[NSFileManager defaultManager] createDirectoryAtPath:base withIntermediateDirectories:YES attributes:nil error:NULL]){
         fatal();return;
     }
-    set_library([[base stringByAppendingPathComponent:@"works"] fileSystemRepresentation]);
-    ui=[[[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"ui"] retain];
+    resources=[[[NSBundle mainBundle] resourcePath] retain];
     menus();
     panel=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,968,704)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     [panel setDelegate:self];[panel setTitle:@"Any2Cursor"];[panel setReleasedWhenClosed:NO];
-    [panel setContentMinSize:NSMakeSize(810,610)];place_panel(968,704);
+    [panel setContentMinSize:NSMakeSize(812,580)];place_panel(968,704);
     actor=[[Overlay alloc] initWithContentRect:NSMakeRect(0,0,158,158)
         styleMask:NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
     [actor setIgnoresMouseEvents:YES];[actor setReleasedWhenClosed:NO];[actor setHidesOnDeactivate:NO];
@@ -232,7 +308,13 @@ static void fatal(void){
     [actor setBackgroundColor:[NSColor clearColor]];
     [actor setCollectionBehavior:NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|
         NSWindowCollectionBehaviorIgnoresCycle|NSWindowCollectionBehaviorFullScreenAuxiliary];
-    load_view(PANEL,panel);load_view(ACTOR,actor);
+    actorView=[[NSView alloc] initWithFrame:NSMakeRect(0,0,158,158)];
+    [actor setContentView:actorView];
+    init_panel();
+    NSString *works=[base stringByAppendingPathComponent:@"works"];
+    if(!start_core([works fileSystemRepresentation],tray!=nil,panel_time())){
+        fatal();return;
+    }
     NSNotificationCenter *center=[[NSWorkspace sharedWorkspace] notificationCenter];
     [center addObserver:self selector:@selector(sleep:) name:@"NSWorkspaceWillSleepNotification" object:nil];
     [center addObserver:self selector:@selector(wake:) name:@"NSWorkspaceDidWakeNotification" object:nil];
@@ -241,14 +323,24 @@ static void fatal(void){
     center=[NSDistributedNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(lock:) name:@"com.apple.screenIsLocked" object:nil];
     [center addObserver:self selector:@selector(unlock:) name:@"com.apple.screenIsUnlocked" object:nil];
-    [NSTimer scheduledTimerWithTimeInterval:30 target:self selector:@selector(check:) userInfo:nil repeats:NO];
+    [NSTimer scheduledTimerWithTimeInterval:1.0/35 target:self selector:@selector(poll:) userInfo:nil repeats:YES];
     show();
 }
-- (void)check:(id)sender {(void)sender;if(readyViews!=3)fatal();}
+- (void)poll:(NSTimer *)sender {
+    static BOOL slow=NO;
+    BOOL hidden=![panel isVisible]||[panel isMiniaturized];
+    if(hidden!=slow){
+        slow=hidden;
+        [sender invalidate];
+        [NSTimer scheduledTimerWithTimeInterval:slow?0.25:1.0/35 target:self selector:@selector(poll:) userInfo:nil repeats:YES];
+    }
+    poll_panel();
+}
+- (void)watch:(id)sender {(void)sender;refresh_context();}
 - (void)open:(id)sender {(void)sender;show();}
-- (void)edit:(id)sender {(void)sender;show();send_text(PANEL,"tray editor");}
-- (void)pause:(id)sender {(void)sender;send_text(PANEL,"tray pause");}
-- (void)restore:(id)sender {(void)sender;send_text(PANEL,"tray restore");}
+- (void)edit:(id)sender {(void)sender;show();send_text(PANEL,"tray editor");dispatch();}
+- (void)pause:(id)sender {(void)sender;send_text(PANEL,"tray pause");dispatch();}
+- (void)restore:(id)sender {(void)sender;send_text(PANEL,"tray restore");dispatch();}
 - (void)sleep:(id)notice {(void)notice;sleep_flag(1,YES);}
 - (void)wake:(id)notice {(void)notice;sleep_flag(1,NO);}
 - (void)resign:(id)notice {(void)notice;sleep_flag(2,YES);}
@@ -257,13 +349,11 @@ static void fatal(void){
 - (void)unlock:(id)notice {(void)notice;sleep_flag(4,NO);}
 - (void)frame:(id)sender {
     (void)sender;
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC,&ts);
     present(NO);
-    pump_input(ts.tv_sec*1000.0+ts.tv_nsec/1e6,top);
+    pump_input(panel_time(),top);dispatch();
 }
 - (void)applicationDidChangeScreenParameters:(NSNotification *)n {(void)n;display_changed();}
-- (void)applicationWillTerminate:(NSNotification *)n {(void)n;closing=YES;shutdown_actor();}
+- (void)applicationWillTerminate:(NSNotification *)n {(void)n;closing=YES;stop_core();}
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)visible {
     (void)sender;(void)visible;show();return NO;
 }
@@ -271,37 +361,6 @@ static void fatal(void){
     if(!tray)[app terminate:nil];else [sender orderOut:nil];
     return NO;
 }
-- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)m {
-    (void)controller;
-    if(![[m frameInfo] isMainFrame]||![[m body] isKindOfClass:[NSString class]])return;
-    if([m webView]!=pages[PANEL]&&[m webView]!=pages[ACTOR])return;
-    enum View which=[m webView]==pages[PANEL]?PANEL:ACTOR;
-    const char *text=[[m body] UTF8String];
-    if(text&&!strcmp(text,"ready"))readyViews|=1u<<which;
-    message(which,text);
-}
-- (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
-    decisionHandler:(void (^)(WKNavigationActionPolicy))reply {
-    WKFrameInfo *frame=[action targetFrame];
-    NSURL *url=[[action request] URL];
-    enum View which=view==pages[PANEL]?PANEL:ACTOR;
-    BOOL allow=NO;
-    if([frame isMainFrame]&&!navigated[which]&&[url isFileURL]&&[[url path] isEqualToString:documents[which]]){
-        allow=YES;navigated[which]=YES;
-    }else if(frame&&![frame isMainFrame]&&which==PANEL&&[[url scheme] isEqualToString:@"about"])allow=YES;
-    reply(allow?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
-}
-- (void)webView:(WKWebView *)view runOpenPanelWithParameters:(WKOpenPanelParameters *)params
-    initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSArray<NSURL *> *))reply {
-    (void)params;(void)frame;
-    if(view!=pages[PANEL]||dialog){reply(nil);return;}
-    NSOpenPanel *picker=[NSOpenPanel openPanel];
-    [picker setAllowsMultipleSelection:YES];[picker setCanChooseDirectories:NO];
-    dialog=YES;present(NO);
-    reply([picker runModal]==NSModalResponseOK?[picker URLs]:nil);
-    dialog=NO;reset_ticks();present(NO);
-}
-- (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {(void)view;fatal();}
 @end
 
 int main(void){

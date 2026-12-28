@@ -280,6 +280,10 @@ pat      摸头      1–58         wave     招手      1–61
 lucky    抱币      1–97         dizzy    转晕      1–85
 doze     打盹      1–145        fall     摔倒起身  1–67
 punchLeft 左拳     1–19         punchRight 右拳   1–19
+walk     走路      1–25         brake    急停      1–15
+turn     回头      1–13         polish   擦币      1–127
+stash    藏币      1–28         stretch  伸懒腰    1–73
+wake     睡醒      1–25
 左和右以角色自身为准。第 7 帧出拳最远，袖子和拳头分别用 Sleeve 与 Mitt 控制。
 末帧与首帧衔接。替换动作后可按上表调整播放区间。
 闭眼、笑眼、螺旋眼和布币有各自的控制骨。休息姿势下它们藏在填充物内。

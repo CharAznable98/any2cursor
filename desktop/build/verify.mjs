@@ -8,9 +8,8 @@ import {openPromise} from 'yauzl';
 import plist from 'plist';
 import {targets,root,appZip} from './targets.mjs';
 import {buildVersion} from './version.mjs';
-import {enforceBudget,macImages,webFiles} from './budget.mjs';
+import {enforceBudget,isApplicationPath,macImages} from './budget.mjs';
 import {resources} from './integrity.mjs';
-import {loaderHashes} from './webview2.mjs';
 
 process.chdir(root);
 const version=buildVersion(JSON.parse(await readFile('package.json')));
@@ -93,25 +92,25 @@ async function verifyMac(app,arch){
   const binary=join(base,'MacOS','Any2Cursor');
   await machO(binary,arch);
   const data=await readFile(binary);
-  for(const imported of ['AppKit.framework','WebKit.framework','addGlobalMonitorForEventsMatchingMask','setIgnoresMouseEvents:'])
+  for(const imported of ['AppKit.framework','Metal.framework','QuartzCore.framework','addGlobalMonitorForEventsMatchingMask','setIgnoresMouseEvents:'])
     assert.ok(data.includes(imported),imported);
 }
-async function verifyUI(dir,mac){
-  const ui=join(dir,mac?'Any2Cursor.app/Contents/Resources/ui':'ui');
-  const all=await readdir(ui,{recursive:true});
-  const allowed=[...webFiles,'images',...(mac?macImages.map(name=>'images/'+name):[])];
-  assert.deepEqual(all.map(x=>x.replaceAll('\\','/')).sort(),allowed.sort());
-  for(const name of webFiles){
-    const bytes=await readFile(join(ui,name));
-    assert.deepEqual(bytes,await readFile(join('out/app',name)));
-    assert.ok(!bytes.includes('Z2xURgIAAA')&&!bytes.includes('dataset.frame=')&&!bytes.includes('require("electron")'),name);
-  }
-  for(const page of ['panel','overlay']){
-    const html=await readFile(join(ui,page+'.html'),'utf8');
-    for(const [,path] of html.matchAll(/(?:src|href)="([^"]+)"/g))
-      assert.ok(path.startsWith('#')||webFiles.includes(path),'Unpackaged UI asset '+path);
-    assert.ok(html.includes("default-src 'none'")&&html.includes("script-src 'self'")&&
-      html.includes('<script src="app.js"></script>'),page);
+async function verifyNative(dir,mac){
+  const binary=mac?'Any2Cursor.app/Contents/MacOS/Any2Cursor':'Any2Cursor.exe';
+  const bytes=await readFile(join(dir,binary));
+  for(const forbidden of ['CreateCoreWebView2EnvironmentWithOptions','WebKit.framework','WKWebView','electron.asar',
+    'raw.githubusercontent.com','NSURLSession','Starter.zip'])
+    assert.ok(!bytes.includes(forbidden),forbidden);
+  for await(const path of walk(dir))
+    assert.ok(!/\.(?:js|mjs|html?|wasm|dll|css|asar)$/i.test(path),'Unexpected dependency '+path);
+  if(mac){
+    const images=join(dir,'Any2Cursor.app/Contents/Resources/images');
+    assert.deepEqual((await readdir(images)).sort(),[...macImages].sort());
+    for(const file of macImages)assert.deepEqual(await readFile(join(images,file)),await readFile(join('out/app/images',file)));
+  }else{
+    assert.ok(!bytes.toString('latin1').toLowerCase().includes('winhttp.dll'));
+    for(const lib of ['D3D11','DComp','D3DCOMPILER_47'])
+      assert.ok(bytes.toString('latin1').toLowerCase().includes(lib.toLowerCase()+'.dll'),lib);
   }
 }
 
@@ -122,7 +121,7 @@ async function verifyZip(path,base){
   for await(const entry of archive.eachEntry()){
     const name=entry.fileName;
     assert.ok(!seen.has(name)&&!name.split('/').includes('..')&&!name.startsWith('/'),name);
-    assert.ok(!/\.(glb|gltf|zip)$|(^|\/)manifest\.json$/i.test(name),'Unexpected embedded work '+name);
+    assert.ok(isApplicationPath(name),'Unexpected work in app '+name);
     seen.add(name);
     if(name.endsWith('/'))continue;
     const stream=await archive.openReadStreamPromise(entry);
@@ -158,14 +157,11 @@ for(const target of targets()){
   else{
     await verifyPE(binary,arch);
     await verifyPE(join(dir,'A2CMouse.exe'),arch);
-    await verifyPE(join(dir,'WebView2Loader.dll'),arch);
-    assert.equal(await hashFile(join(dir,'WebView2Loader.dll')),loaderHashes[arch]);
-    assert.ok((await stat(join(dir,'WebView2-LICENSE.txt'))).size>0);
     const exe=await readFile(binary);
     for(const path of resources)assert.ok(exe.includes(pageHash(await readFile(join(dir,path)))),'Missing resource digest '+path);
-    assert.ok(exe.includes('CreateCoreWebView2EnvironmentWithOptions')&&exe.includes(Buffer.from(version,'utf16le')));
+    assert.ok(exe.includes(Buffer.from(version,'utf16le')));
     assert.equal(exe.readUInt16LE(exe.readUInt32LE(60)+24+68),2,'Windows GUI subsystem');
   }
-  await verifyUI(dir,mac);
+  await verifyNative(dir,mac);
   await verifyZip(archive,dir);
 }

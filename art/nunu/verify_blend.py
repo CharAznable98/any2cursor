@@ -4,7 +4,8 @@ import os, math
 from pathlib import Path
 scene=bpy.context.scene
 obj=scene.objects['Kotone Nunu']
-actions={'idle':145,'follow':15,'pat':58,'wave':61,'lucky':97,'dizzy':85,'doze':145,'fall':67,'punchLeft':19,'punchRight':19}
+actions={'idle':145,'follow':15,'pat':58,'wave':61,'lucky':97,'dizzy':85,'doze':145,'fall':67,'punchLeft':19,'punchRight':19,
+         'walk':25,'brake':15,'turn':13,'polish':127,'stash':28,'stretch':73,'wake':25}
 assert obj.type=='ARMATURE' and len(obj.pose.bones)==24
 assert set(bpy.data.actions.keys())==set(actions)
 assert scene.camera and all(im.packed_file for im in bpy.data.images if im.source=='FILE')
@@ -21,8 +22,11 @@ for name,end in actions.items():
     scene.frame_set(max(1,end//2))
     assert all(math.isfinite(value) for b in obj.pose.bones for row in b.matrix for value in row)
     print('CHECK •',a.name,end)
-    if name=='lucky':
+    if name in ('lucky','polish'):
         assert abs(obj.pose.bones['Coin'].head.y)>.025
+    elif name=='stash':
+        scene.frame_set(9)
+        assert abs(obj.pose.bones['Coin'].head.x)>.032
     elif name in ('punchLeft','punchRight'):
         scene.frame_set(7)
         lead,guard=('L','R') if name=='punchLeft' else ('R','L')

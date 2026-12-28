@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define _WIN32_WINNT 0x0a00
 #include <windows.h>
+#include "win-clock.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,7 +54,7 @@ static void sendLine(const char *line) {
 
 static void event(const char *kind, POINT p, int delta) {
     char line[112];
-    snprintf(line, sizeof line, "%s %ld %ld %u %d %llu\n", kind, p.x, p.y, held, delta, GetTickCount64());
+    snprintf(line, sizeof line, "%s %ld %ld %u %d %.3f\n", kind, p.x, p.y, held, delta, frame_time_ms());
     sendLine(line);
 }
 
@@ -68,6 +69,17 @@ static void move(POINT p) {
 static void mouse(const RAWMOUSE *m) {
     POINT p;
     if (!GetCursorPos(&p)) return;
+    // A device can keep reporting movement against a display edge. These
+    // samples update LASTINPUTINFO but should never extend a motion gesture.
+    if (!m->usButtonFlags && havePoint && p.x == lastPoint.x && p.y == lastPoint.y) {
+        static ULONGLONG notified;
+        ULONGLONG now = GetTickCount64();
+        if (now - notified >= 80) {
+            notified = now;
+            sendLine("activity\n");
+        }
+        return;
+    }
     move(p);
     const USHORT f = m->usButtonFlags;
     const BOOL swap = GetSystemMetrics(SM_SWAPBUTTON);

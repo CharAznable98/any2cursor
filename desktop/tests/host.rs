@@ -1,0 +1,258 @@
+use any2cursor::{
+    host::{next_frame, Runtime, Sample, Screen, Stage},
+    library::{Asset, Prefs},
+    rules::*,
+};
+use glam::DVec2 as Pt;
+use serde_json::json;
+use std::{path::PathBuf, sync::OnceLock};
+fn displays() -> Vec<Screen> {
+    Screen::layout(r#"[{"id":-1,"x":-2560,"y":-200,"width":2560,"height":1440,"scale":2},{"id":2,"x":0,"y":0,"width":1920,"height":1080,"scale":1}]"#).unwrap()
+}
+fn asset() -> Asset {
+    static ASSET: OnceLock<Asset> = OnceLock::new();
+    ASSET
+        .get_or_init(|| {
+            Asset::import(&[
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/nunu-desktop")
+            ])
+            .unwrap()
+        })
+        .clone()
+}
+#[test]
+fn physical_pixels_and_negative_origin() {
+    let screens = displays();
+    let b = screens[0].bounds(Pt::new(320.49, 270.25), 96.);
+    assert_eq!((b.x, b.y, b.side), (-2077, 183, 316));
+    let corner = screens[0].bounds(Pt::ZERO, 96.);
+    assert_eq!((corner.x, corner.y), (-2560, -200));
+    assert_eq!(corner.offset, Pt::splat(-0.5));
+    let q = screens[0].bounds(Pt::new(1280., 720.), 96.);
+    assert_eq!((q.x, q.y), (-316, 924));
+    assert_eq!(q.offset, Pt::splat(0.5));
+}
+#[test]
+fn input_batch_does_not_move_clicks() {
+    for n in ["5", "6", "7", "27", "motion"] {
+        assert_eq!(
+            Sample::decode(&format!("{n} -5.2 3 0 0 1200"))
+                .unwrap()
+                .kind,
+            MOTION
+        )
+    }
+    assert!(Sample::decode("1 0 NaN 1 0 3").is_none());
+    assert!(Sample::decode("wheel 0 0 8 2 3").is_none());
+    let mut stage = Stage::new(asset());
+    let prefs = Prefs::default();
+    let d = displays();
+    stage.tick(&d, &prefs, 0, 100., "500 400").unwrap();
+    let f = stage
+        .tick(
+            &d,
+            &prefs,
+            0,
+            116.,
+            "500 400\n1 562 370 1 0 306\n2 562 370 0 0 310",
+        )
+        .unwrap();
+    assert_eq!(stage.asset.model.names[f.pose.top().clip], "pat");
+    let p = stage
+        .tick(&d, &prefs, 0, 250., "-1000 800\nmotion -1000 800 0 0 422")
+        .unwrap();
+    assert!(p.bounds.x < 0);
+    assert_eq!(stage.run.as_ref().unwrap().screen, 0);
+}
+#[test]
+fn pinned_screen_and_silent_panel() {
+    let a = asset();
+    let mut w = a.work.clone();
+    w["position"] = json!({"mode":"fixed","x":0.5,"y":0.5});
+    let mut s = Stage::new(a.edited(w).unwrap());
+    let p = Prefs {
+        screen: "-1".into(),
+        volume: 50,
+        ..Prefs::default()
+    };
+    let d = displays();
+    let f = s.tick(&d, &p, 0, 0., "300 400\n25 300 400 4 0 20").unwrap();
+    assert!(f.bounds.x < 0);
+    assert_eq!(s.asset.model.names[f.pose.top().clip], "wave");
+    assert!(!f.audio.unwrap().is_empty());
+    s.cover(true);
+    let hidden = s
+        .tick(&d, &p, 0, 1000., "300 400\n3 300 400 2 0 20")
+        .unwrap();
+    assert!(!hidden.draw && hidden.audio.is_none());
+    s.cover(false);
+    let f = s.tick(&d, &p, 2, 1500., "300 400").unwrap();
+    assert!(f.draw);
+    assert_eq!(f.zoom, 0.55);
+    assert_eq!(f.opacity, 0.28);
+    assert_ne!(s.asset.model.names[f.pose.top().clip], "punchRight");
+}
+#[test]
+fn orbit_and_rearm() {
+    let a = asset();
+    let mut w = a.work.clone();
+    w["position"] = json!({"mode":"fixed","x":0.5,"y":0.5});
+    let a = a.edited(w).unwrap();
+    let d = displays();
+    let center = Pt::new(960., 540.);
+    let p = center + Pt::new(72., 0.);
+    let mut r = Runtime::new(&d, &a, &Prefs::default(), p, 0.).unwrap();
+    for i in 1..=130 {
+        let point = center + Pt::from_angle(i as f64 * std::f64::consts::TAU / 60.) * 72.;
+        let (pose, _) = r.frame(&d, point, &mut [], i as f64 * 16., true);
+        if i == 90 {
+            assert_ne!(a.model.names[pose.top().clip], "dizzy")
+        }
+        if i == 130 {
+            assert_eq!(a.model.names[pose.top().clip], "dizzy")
+        }
+    }
+}
+#[test]
+fn pacing() {
+    let mut due = f64::NEG_INFINITY;
+    for i in 0..600 {
+        let now = (i as f64 * 1000. / 60.).round();
+        due = next_frame(due, now, 60);
+    }
+    assert!((due - 10000.).abs() < 1e-6);
+    assert!((next_frame(due, 11000., 30) - 11033.333).abs() < 0.001);
+}
+
+#[test]
+fn regular_displays_and_rounded_timers_preserve_the_draw_rate() {
+    let a = asset();
+    let displays = displays();
+    for fps in [30, 60, 120] {
+        let prefs = Prefs {
+            fps,
+            save_energy: false,
+            ..Prefs::default()
+        };
+        for hz in [60, 75, 90, 120, 144, 165] {
+            if hz < u32::from(fps) {
+                continue;
+            }
+            let mut stage = Stage::new(a.clone());
+            let mut count = 0;
+            for i in 0..5 * hz {
+                let t = 1000. * f64::from(i) / f64::from(hz);
+                let now = if hz == 60 || hz == 120 { t.round() } else { t };
+                count += u32::from(
+                    stage
+                        .tick(&displays, &prefs, 0, now, "700 500")
+                        .unwrap()
+                        .draw,
+                );
+            }
+            assert_eq!(count, u32::from(fps) * 5, "{hz} Hz, {fps} fps");
+            // Resume with a single frame. No catch-up burst one millisecond later.
+            assert!(
+                stage
+                    .tick(&displays, &prefs, 0, 6000., "700 500")
+                    .unwrap()
+                    .draw
+            );
+            assert!(
+                !stage
+                    .tick(&displays, &prefs, 0, 6001., "700 500")
+                    .unwrap()
+                    .draw
+            );
+        }
+    }
+}
+
+#[test]
+fn stillness_and_one_pixel_wake() {
+    let a = asset();
+    for save_energy in [true, false] {
+        let screens = displays();
+        let mut stage = Stage::new(a.clone());
+        let prefs = Prefs {
+            save_energy,
+            ..Prefs::default()
+        };
+        let mut at = 0.;
+        let mut count = 0;
+        let mut sequence = vec![];
+        let mut resting = false;
+        while at < 30000. {
+            let frame = stage.tick(&screens, &prefs, 0, at, "700 500").unwrap();
+            if frame.draw {
+                count += 1;
+                let clip = &a.model.names[frame.pose.top().clip];
+                if sequence.last() != Some(&clip) {
+                    sequence.push(clip)
+                }
+            }
+            resting = frame.rest;
+            at += if frame.rest { 1000. / 12. } else { 1000. / 60. };
+        }
+        assert_eq!(resting, save_energy);
+        assert_eq!(
+            sequence,
+            ["idle", "polish", "idle", "stretch", "idle", "doze"]
+        );
+        if save_energy {
+            assert!(count < 830)
+        } else {
+            assert!(count > 1700)
+        }
+        let wake = stage
+            .tick(&screens, &prefs, 0, at, "701 500\nmotion 701 500 0 0 18")
+            .unwrap();
+        assert!(!wake.rest && wake.draw);
+        assert_ne!(a.model.names[wake.pose.top().clip], "doze");
+    }
+}
+
+#[test]
+fn reject_invalid_pointer_samples() {
+    for value in [
+        "motion NaN 2 0 0 200",
+        "25 1 9 8 0 60",
+        "leftDown 1 2 0 0",
+        "leftUp 1 2 0 0 8 garbage",
+        "27 3 4 1 inf 12",
+        "58 1 2 3 4 5",
+    ] {
+        assert!(Sample::decode(value).is_none(), "{value}");
+    }
+    let e = Sample::decode("22 -2.5 3.75 4 -6.25 110").unwrap();
+    assert_eq!(
+        (e.kind, e.point, e.buttons, e.dy),
+        (WHEEL, Pt::new(-2.5, 3.75), 4, -6.25)
+    );
+}
+
+#[test]
+fn burst_motion_preserves_button_order_and_precision() {
+    let a = asset();
+    let d = displays();
+    let p = Pt::new(310., 500.);
+    let mut r = Runtime::new(&d, &a, &Prefs::default(), p, 0.).unwrap();
+    let mut events: Vec<_> = (0..320)
+        .map(|i| Sample {
+            kind: MOTION,
+            point: p + Pt::new(i as f64 / 4., 0.),
+            buttons: 0,
+            dy: 0.,
+            stamp: i as f64 / 20.,
+        })
+        .collect();
+    events[150].kind = RD;
+    events[150].buttons = 2;
+    events[151].kind = RU;
+    let (pose, _) = r.frame(&d, Pt::new(810., 500.), &mut events, 16., false);
+    assert_eq!(a.model.names[pose.top().clip], "punchRight");
+    assert_eq!(events.last().unwrap().point.x, 389.75);
+    events.truncate(1);
+    r.frame(&d, Pt::new(810., 500.), &mut events, 32., false);
+    assert_eq!(events[0].point.x, 810.);
+}

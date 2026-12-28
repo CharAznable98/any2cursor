@@ -1,33 +1,30 @@
 {
   "name": "any2cursor-desktop",
   "productName": "Any2Cursor",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "点击穿透的桌面 3D 鼠标伴侣",
   "private": true,
   "type": "module",
   "author": "Any2Cursor",
   "license": "SEE LICENSE IN ../LICENSE",
   "scripts": {
-    "build": "node build/web.mjs",
+    "build": "cargo build --release --locked --lib",
     "work": "node build/work.mjs",
     "source": "node build/source.mjs",
-    "native": "npm run build && node build/native.mjs",
+    "native": "node build/native.mjs",
     "dev": "node build/dev.mjs",
     "package": "node build/package.mjs",
-    "test": "npm run build && node --test tests/*.test.mjs",
+    "test": "cargo test --locked && node --test tests/*.test.mjs",
     "verify": "node build/verify.mjs",
-    "integration": "npm run build -- --integration && node tests/integration.mjs"
+    "integration": "node tests/integration.mjs"
   },
   "engines": {
     "node": ">=22.14.0"
   },
   "devDependencies": {
     "@resvg/resvg-js": "2.6.2",
-    "esbuild": "0.28.2",
-    "playwright-core": "1.66.1",
     "plist": "3.1.0",
     "yauzl": "3.4.0",
-    "yazl": "3.3.1",
-    "fflate": "0.8.4"
+    "yazl": "3.3.1"
   }
 }

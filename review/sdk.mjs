@@ -26,6 +26,12 @@ function prepare(source,durations,startMs){
       'CLIP','/clips','请检查动画名称和毫秒时长。');
   }
   const work=bindWork(source,[...clips.keys()]);
+  for(const [name,option] of Object.entries(work.motion?.clips??{})){
+    const end=clips.get(name), sync=option.strideSync;
+    requireRule(!(option.holdAtMs>=end),'CLIP','/motion/clips/'+name,'按住时间点应在片段结束前。');
+    requireRule(!sync||Math.max(sync.periodMs,sync.untilMs??0)<=end+.001,
+      'CLIP','/motion/clips/'+name,'步伐周期和同步时间不能超过片段时长。');
+  }
   return {player:newPlayer(work,clips,startMs),position:work.position};
 }
 export function createPlayer(source,durations,startMs=0){

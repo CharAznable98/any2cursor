@@ -1,0 +1,35 @@
+[package]
+name = "any2cursor"
+version = "1.0.1"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+license-file = "../LICENSE"
+description = "Native desktop companion player and editor for Windows and macOS"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+native = []
+
+[dependencies]
+crc32fast = "1.5"
+glam = "0.34"
+gltf-json = { version = "1.4", features = ["names"] }
+miniz_oxide = "0.9"
+png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+
+[profile.release]
+opt-level = 2
+codegen-units = 1
+lto = "fat"
+strip = "symbols"
+panic = "abort"
+
+[profile.dev.package."*"]
+opt-level = 1

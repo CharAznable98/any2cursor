@@ -6,7 +6,8 @@ import {basename,join,resolve} from 'node:path';
 import {ZipFile} from 'yazl';
 import {targets,root,run,nativeFile,appZip} from './targets.mjs';
 import {buildVersion} from './version.mjs';
-import {enforceBudget,webFiles,macImages} from './budget.mjs';
+import {enforceBudget,macImages} from './budget.mjs';
+import {notices} from './notices.mjs';
 import plist from 'plist';
 
 process.chdir(root);
@@ -53,8 +54,8 @@ function sign(bundle){
     run(process.env.RCODESIGN||'rcodesign',['sign','--timestamp-url','none',bundle]);
   }
 }
-run(process.execPath,['build/web.mjs']);
 run(process.execPath,['build/native.mjs',...list]);
+await notices();
 const sums=[];
 for(const target of list){
   const [platform,arch]=target.split('-'),mac=platform==='darwin';
@@ -63,14 +64,13 @@ for(const target of list){
   const dir=join(out,name+'-'+target);
   await rm(dir,{force:true,recursive:true});
   const app=join(dir,name+'.app'),base=mac?join(app,'Contents','Resources'):dir;
-  const ui=join(base,'ui');
-  await mkdir(join(ui,'images'),{recursive:true});
-  for(const file of webFiles)await copyFile(join('out/app',file),join(ui,file));
+  await mkdir(base,{recursive:true});
   if(mac){
     const executable=join(app,'Contents','MacOS',name);
     await mkdir(join(app,'Contents','MacOS'),{recursive:true});
     await copyFile(nativeFile(target),executable);await chmod(executable,0o755);
-    for(const image of macImages)await copyFile(join('out/app/images',image),join(ui,'images',image));
+    await mkdir(join(base,'images'));
+    for(const image of macImages)await copyFile(join('out/app/images',image),join(base,'images',image));
     await copyFile('out/icon.icns',join(base,'icon.icns'));
     await writeFile(join(app,'Contents','Info.plist'),plist.build({
       CFBundleIdentifier:'studio.any2cursor.desktop',CFBundleName:name,CFBundleExecutable:name,CFBundlePackageType:'APPL',
@@ -81,7 +81,7 @@ for(const target of list){
     }));
     sign(app);
   }else{
-    for(const file of [name+'.exe','WebView2Loader.dll','A2CMouse.exe','WebView2-LICENSE.txt'])
+    for(const file of [name+'.exe','A2CMouse.exe'])
       await copyFile(join('out/native',target,file),join(dir,file));
   }
   await copyFile('../LICENSE',join(dir,'Any2Cursor-LICENSE.txt'));
@@ -90,7 +90,7 @@ for(const target of list){
   const intro=mac?'macOS 13 或更新系统 · '+(arch==='arm64'?'Apple 芯片':'Intel 处理器')+
     '\n解压后将 Any2Cursor.app 拖入「应用程序」。此构建只有本地临时签名，未经 Apple 公证，Gatekeeper 可能阻止运行。':
     'Windows 10/11 · '+(arch==='arm64'?'ARM64':'x64')+
-    '\n请完整解压，保留所有同目录文件，再打开 Any2Cursor.exe。需要 Microsoft Edge WebView2 运行时，多数电脑已预装。此构建没有发布者签名，SmartScreen 可能显示提示。';
+    '\n请完整解压，保留所有同目录文件，再打开 Any2Cursor.exe。此构建没有发布者签名，SmartScreen 可能显示提示。';
   await writeFile(join(dir,'开始使用.txt'),'\ufeff'+[intro,text].join('\n\n').replaceAll('\n','\r\n'));
   const file=join(destination,filename);
   await rm(file,{force:true});

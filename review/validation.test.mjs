@@ -145,3 +145,46 @@ test('adaptive clearance and stride have explicit bounds and only alter opted-in
     assert.throws(()=>check({position,rules:[{...running,...extra}]}),{code:'SCHEMA'});
   }
 });
+
+test('clip behavior and gait options are optional and scoped to a named animation',()=>{
+  const hit={hint:'摸头',bones:['Upper.A'],interrupt:'chase',
+    sound:{notes:[300,450],wave:'triangle',gain:.6,noteMs:50,delayMs:140}};
+  const good=check({clipOptions:{a:hit}});
+  assert.deepEqual(good.clipOptions.a,hit);
+  assert.throws(()=>check({clipOptions:{missing:hit}}),{code:'CLIP'});
+  for(const item of [{},{bones:[]},{bones:['x','x']},{bones:Array.from({length:17},(_,i)=>String(i))},
+    {interrupt:'never'},{hint:' '},{sound:{notes:[440],noteMs:70,url:'local'}},
+    ...[{wave:'custom'},{gain:2},{noteMs:0},{delayMs:-1},{delayMs:2001},{notes:[]},{notes:[440.2]},
+      {notes:[54]},{notes:[2401]},{notes:Array(9).fill(440)}].map(s=>({sound:{...hit.sound,...s}}))])
+    assert.throws(()=>check({clipOptions:{a:item}}),{code:'SCHEMA'});
+  const stride=walk=>({rules:[rule({event:'chasing'},{play:'loop',stride:{length:1.5,minRate:.5,maxRate:2,walk}})]});
+  const walk={clip:'a',walkAt:1,runAt:1.3,length:.8};
+  check(stride(walk));
+  for(const patch of [{clip:'b'},{walkAt:1.3},{runAt:.9}])
+    assert.throws(()=>check(stride({...walk,...patch})),{code:'RULE'});
+  assert.throws(()=>check(stride({...walk,clip:'unknown'})),{code:'CLIP'});
+  for(const patch of [{length:-1},{walkAt:0},{runAt:21}])
+    assert.throws(()=>check(stride({...walk,...patch})),{code:'SCHEMA'});
+});
+
+test('author-selected companion actions preserve unrelated mappings, settings and the source',async()=>{
+  const {withCompanionActions,newWork}=await import('./author.mjs');
+  const source=newWork('伙伴',['a','b']);
+  source.events.rightDown='a';
+  source.clipOptions={b:{hint:'轻触',interrupt:'move'}};
+  const before=structuredClone(source);
+  const mapped=withCompanionActions(source,{run:'a',walk:'b',touch:'b',wave:'a',rest:'a'});
+  assert.deepEqual(source,before);
+  assert.doesNotThrow(()=>checkWork(mapped,['a','b'],validate));
+  assert.equal(mapped.events.rightDown,'a');
+  assert.equal(mapped.events.middleDown,'a');
+  assert.equal(mapped.rules[0].stride.walk.clip,'b');
+  assert.equal(mapped.rules[1].holdPosition,true);
+  assert.deepEqual(mapped.clipOptions.b,source.clipOptions.b);
+  assert.equal(mapped.clipOptions.a.interrupt,'input');
+  assert.equal(withCompanionActions(source,{wave:'b'}).rules,undefined);
+  for(const actions of [{},{walk:'a'},{walk:'a',run:'a'},{rest:'a',restMs:6500}])
+    assert.throws(()=>withCompanionActions(source,actions));
+  assert.throws(()=>withCompanionActions(mapped,{run:'b'}));
+  assert.throws(()=>withCompanionActions(rest,{run:'a'}));
+});
