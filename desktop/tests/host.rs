@@ -256,3 +256,57 @@ fn burst_motion_preserves_button_order_and_precision() {
     r.frame(&d, Pt::new(810., 500.), &mut events, 32., false);
     assert_eq!(events[0].point.x, 810.);
 }
+
+/// Exercise the actual preview camera and both the fabric and normal maps.
+/// Measure the crown, clear of the face and silhouette. Checking a 15 Hz
+/// step also catches aliasing when the panel is playing its idle preview.
+#[test]
+fn kotone_fabric_is_stable_during_slow_motion() {
+    use any2cursor::{animation::Animator, editor::Preview, render::Raster};
+    let a = asset();
+    let mut raster = Raster::default();
+    for name in ["doze", "idle"] {
+        // Each clip starts in its own scene. Transition motion would move
+        // the entire crown and invalidate the surface-only comparison.
+        let mut panel = Preview::new(&a, 0., Pt::new(290., 274.)).unwrap();
+        let mut animator = Animator::new(&a.model);
+        let clip = a.model.names.iter().position(|n| n == name).unwrap();
+        panel.play(clip, 0.);
+        let mut crown = |now| {
+            let view = panel.frame(&a, now, 0, false);
+            assert_eq!(panel.pose.top().clip, clip);
+            animator.animate(&a.model, &a.layers, panel.pose, now);
+            raster.draw(&a.model, &animator, panel.pose, view);
+            let mut values = Vec::new();
+            for y in 57..100 {
+                for x in 109..182 {
+                    let i = 4 * (y * raster.width + x);
+                    assert_eq!(raster.pixels[i + 3], 255);
+                    values.push(
+                        raster.pixels[i..i + 3]
+                            .iter()
+                            .copied()
+                            .map(u16::from)
+                            .sum::<u16>(),
+                    );
+                }
+            }
+            values
+        };
+        for t in [350., 1750., 3100.] {
+            let first = crown(t);
+            let second = crown(t + 1000. / 15.);
+            assert_ne!(first, second, "frozen frame");
+            let jumps = first
+                .iter()
+                .zip(&second)
+                .filter(|(x, y)| x.abs_diff(**y) > 3 * 10)
+                .count();
+            // Raw level-zero sampling changes more than 20% of this patch.
+            assert!(
+                jumps * 20 < first.len(),
+                "{name} at {t}: {jumps} unstable pixels"
+            );
+        }
+    }
+}

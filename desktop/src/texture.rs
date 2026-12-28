@@ -43,6 +43,22 @@ impl Image {
             }
             let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
             let mut next = Vec::with_capacity((nw * nh * 4) as usize);
+            if w % 2 == 0 && h % 2 == 0 {
+                // The usual 2x2 box filter needs no per-texel division or
+                // area calculation, even for non-power-of-two texture sizes.
+                let stride = 4 * w as usize;
+                for rows in data.chunks_exact(2 * stride) {
+                    let (a, b) = rows.split_at(stride);
+                    for (a, b) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+                        for k in 0..4 {
+                            let sum = a[k] as u16 + a[k + 4] as u16 + b[k] as u16 + b[k + 4] as u16;
+                            next.push(((sum + 2) / 4) as u8);
+                        }
+                    }
+                }
+                self.smaller.push(next);
+                continue;
+            }
             // Area weighting keeps the last row/column and the correct average
             // on odd and one-dimensional textures. w,h are bounded by 4096.
             for y in 0..nh {
@@ -186,6 +202,20 @@ mod tests {
         image.build_mips();
         image
     }
+    #[test]
+    fn even_reduction_rounds_each_channel_and_continues_with_odd_sizes() {
+        let mut image = Image::new(
+            2,
+            2,
+            vec![0, 2, 3, 253, 1, 2, 3, 254, 1, 2, 3, 255, 0, 2, 4, 255],
+        );
+        image.build_mips();
+        assert_eq!(image.level(1).2, &[1, 2, 3, 254]);
+        let image = strip(6, 2, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 252, 252]);
+        assert_eq!(image.level(1).0, 3);
+        assert_eq!(image.level(2).2, &[42, 0, 0, 255]);
+    }
+
     #[test]
     fn odd_and_thin_images_preserve_all_texels() {
         // The middle texel contributes half to each side in a 5-to-2 reduction.
