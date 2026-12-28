@@ -62,7 +62,7 @@ jobs:
           node --test scripts/release/*.test.mjs
       - name: Download and verify build tools
         run: bash scripts/release/toolchain.sh "$RUNNER_TEMP/any2cursor"
-      - name: Build and verify the four apps and three works
+      - name: Build and verify all desktop apps and both works
         env:
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
           ZIG: ${{ runner.temp }}/any2cursor/ziglang/zig

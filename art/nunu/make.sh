@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate only the requested assets, never the artist's checked-in blend.
+# Keep local artwork and the editable Blender project under build/.
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build

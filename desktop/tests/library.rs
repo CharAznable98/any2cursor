@@ -65,7 +65,7 @@ fn preserve_legacy_index_and_settings() {
 fn independent_edits_and_export() {
     let space = Space::new("edit");
     let mut lib = space.library();
-    let a = Asset::import(&[example("miso")]).unwrap();
+    let a = Asset::import(&[example("midnight")]).unwrap();
     let mut w = a.work.clone();
     w["title"] = json!("同一模型的第二个作品");
     let b = a.edited(w).unwrap();
@@ -124,7 +124,7 @@ fn broken_index_is_backed_up_and_invalid_edits_never_commit() {
 }
 #[test]
 fn selection_formats() {
-    for name in ["miso", "pepper", "nunu-desktop", "nunu"] {
+    for name in ["midnight", "nunu-desktop"] {
         let dir = example(name);
         let glb = dir.join("model.glb");
         let a = Asset::import(&[dir.join("manifest.json"), glb.clone()]).unwrap();
@@ -132,14 +132,12 @@ fn selection_formats() {
             .model
             .names
             .contains(&a.work["events"]["idle"].as_str().unwrap().to_owned()));
-        if name == "miso" {
-            let bare = Asset::import(&[glb]).unwrap();
-            assert_eq!(bare.work["events"]["idle"], a.model.names[0]);
-            let json = manifest::encode(&a.work).unwrap();
-            let mut zip = archive::pack(&a.bytes, &json).unwrap();
-            zip[44] ^= 1;
-            assert!(Asset::from_zip(&zip).is_err());
-        }
+        let bare = Asset::import(&[glb]).unwrap();
+        assert_eq!(bare.work["events"]["idle"], a.model.names[0]);
+        let json = manifest::encode(&a.work).unwrap();
+        let mut zip = archive::pack(&a.bytes, &json).unwrap();
+        zip[44] ^= 1;
+        assert!(Asset::from_zip(&zip).is_err());
     }
 }
 
@@ -148,9 +146,9 @@ fn reimport_pre_native_work_preserves_key_and_distinct_edits() {
     let space = Space::new("pre-native");
     let mut lib = space.library();
     lib.open().unwrap();
-    let model = fs::read(example("miso/model.glb")).unwrap();
+    let model = fs::read(example("midnight/model.glb")).unwrap();
     // The old JS writer kept the author’s field order instead of sorting keys.
-    let text = fs::read_to_string(example("miso/manifest.json")).unwrap();
+    let text = fs::read_to_string(example("midnight/manifest.json")).unwrap();
     let original = text.trim_end().as_bytes();
     let zip = archive::pack(&model, original).unwrap();
     let asset = Asset::from_zip(&zip).unwrap();

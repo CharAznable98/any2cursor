@@ -7,7 +7,7 @@ import Ajv from '../../review/node_modules/ajv/dist/2020.js';
 
 process.chdir(fileURLToPath(new URL('.',import.meta.url)));
 await mkdir('build',{recursive:true});
-const pkg='../../examples/nunu/';
+const pkg='build/detail/';
 const glb=await readFile(pkg+'model.glb'),manifest=await readFile(pkg+'manifest.json','utf8');
 const report=await inspect(glb);
 checkWork(JSON.parse(manifest),report.names,new Ajv().compile(schema));

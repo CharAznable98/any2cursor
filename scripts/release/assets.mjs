@@ -1,3 +1,4 @@
+import works from '../../examples/works.json' with {type:'json'};
 import {enforceBudget} from '../../desktop/build/budget.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -8,11 +9,7 @@ import {all,appFile,root} from '../../desktop/build/targets.mjs';
 
 export const staging=join(root,'release/publish');
 export const apps=all.map(appFile);
-export const works={
-  'Kotone-Nunu-Cursor.zip':'nunu-desktop',
-  'Miso-Cursor.zip':'miso',
-  'Pepper-Cursor.zip':'pepper'
-};
+export {works};
 export const sums='SHA256SUMS.txt';
 const files=[...apps,...Object.keys(works)].sort();
 

@@ -97,7 +97,14 @@ export async function inspect(bytes) {
     if(e.code) throw e;
     requireRule(false,'GLTF','','无法读取 GLB 结构。');
   }
-  const {issues}=await validateBytes(bytes,{format:'glb',maxIssues:32,writeTimestamp:false});
+  const options={format:'glb',maxIssues:32,writeTimestamp:false};
+  let {issues}=await validateBytes(bytes,options);
+  // Some exporters leave unused joint indices in zero-weight slots. Recheck
+  // without these warnings and optional target hints so late errors still surface.
+  if(issues.truncated&&!issues.numErrors){
+    ({issues}=await validateBytes(bytes,{...options,
+      ignoredIssues:['ACCESSOR_JOINTS_USED_ZERO_WEIGHT','BUFFER_VIEW_TARGET_MISSING']}));
+  }
   const first=issues.messages.find(m=>m.severity===0);
   requireRule(!issues.numErrors && !issues.truncated,'GLTF',first?.pointer??'',
     'glTF 校验未通过，检查 '+(first?.code??'模型数据')+'。');

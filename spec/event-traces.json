@@ -1,5 +1,38 @@
 {
-  "example": "pepper",
+  "example": "midnight",
+  "baseline": {
+    "title": "基础映射",
+    "model": "model.glb",
+    "position": {"mode": "follow", "speed": 520, "distance": 84},
+    "events": {"idle": "idle", "move": "run", "stop": "meow", "leftDown": "leftPaw", "rightDown": "rightPaw", "wheel": "roll", "inactive": "sleep", "wake": "wake"}
+  },
+  "work": {
+    "title": "手势回放",
+    "model": "model.glb",
+    "position": {"mode": "fixed", "x": 0.5, "y": 0.5},
+    "events": {"idle": "idle", "inactive": "sleep", "wake": "wake", "rightUp": "rightPaw", "middleDown": "bothPaws", "fastOrbit": "fall", "leftClick": "meow", "leftDoubleClick": "bothPaws", "leftLongPress": "stretch", "dragStart": "leftPaw", "drag": "drag", "dragEnd": "rightPaw", "wheelUp": "stretch", "wheelDown": "leftPaw"},
+    "recognition": {"orbit": {"degrees": 720, "withinMs": 2400, "minRadius": 0.5, "maxRadius": 2, "unit": "radius", "direction": "either"}},
+    "initialState": "平静",
+    "rules": [{"id": "靠近轻拍", "when": {"all": [{"event": "leftDown"}, {"metric": "distance", "op": "<=", "value": 50}]}, "clip": "leftPaw", "priority": 60, "cooldownMs": 500}, {"id": "三次中键", "when": {"count": {"times": 3, "withinMs": 1500, "when": {"event": "middleDown"}}}, "clip": "stretch", "setState": "兴奋", "priority": 65}, {"id": "平静下来", "when": {"all": [{"state": "兴奋"}, {"metric": "stateMs", "op": ">=", "value": 3000}]}, "setState": "平静", "clip": "meow", "priority": 45}]
+  },
+  "directional": {
+    "title": "转晕",
+    "model": "model.glb",
+    "position": {"mode": "fixed", "x": 0.5, "y": 0.5},
+    "events": {"idle": "idle", "fastOrbit": "fall"},
+    "initialState": "平静",
+    "recognition": {"orbit": {"degrees": 720, "withinMs": 2400, "direction": "cw"}, "orbitCooldownMs": 1000},
+    "rules": [{"id": "反向舒展", "when": {"all": [{"state": "平静"}, {"orbit": {"direction": "ccw", "degrees": 540, "withinMs": 1900, "unit": "dip", "minRadius": 45, "maxRadius": 115}}]}, "clip": "stretch", "priority": 55, "cooldownMs": 3000}]
+  },
+  "recipes": [
+    {"id": "停留喵叫", "when": {"hold": {"ms": 2000, "when": {"metric": "distance", "op": "<=", "value": 50}}}, "clip": "meow", "cooldownMs": 5000},
+    {"id": "点黄衫抱币", "when": {"all": [{"event": "leftClick"}, {"region": {"shape": "rect", "x": 0.5, "y": 0.765, "width": 0.2, "height": 0.22}}]}, "clip": "lucky", "priority": 40},
+    {"id": "向右加速", "when": {"all": [{"pressed": "left"}, {"metric": "velocityX", "op": ">=", "value": 700}, {"metric": "acceleration", "op": ">", "value": 0}]}, "clip": "run", "play": "loop", "priority": 52},
+    {"id": "招呼", "when": {"sequence": {"withinMs": 3000, "steps": [{"event": "leftDown"}, {"event": "rightDown"}, {"hold": {"ms": 600, "when": {"metric": "distance", "op": "<=", "value": 45}}}]}}, "clip": "stretch", "cooldownMs": 3000},
+    {"id": "两次招手", "when": {"count": {"withinMs": 800, "times": 2, "when": {"all": [{"event": "middleDown"}, {"metric": "radiusRatio", "op": "<=", "value": 1}]}}}, "setState": "兴奋", "priority": 60},
+    {"id": "平静恢复", "when": {"all": [{"state": "兴奋"}, {"metric": "stateMs", "op": ">=", "value": 3000}]}, "clip": "meow", "setState": "平静"},
+    {"id": "水平甩动", "when": {"script": "const horizontal = abs(dx) > abs(dy);\nreturn event(\"motion\") && horizontal && speed >= 900;"}, "clip": "leftPaw", "priority": 55, "cooldownMs": 350}
+  ],
   "cases": [
     {
       "name": "single",
@@ -30,7 +63,7 @@
         {"atMs": 500, "expect": "leftLongPress"},
         {"atMs": 600, "type": "leftUp"},
         {"atMs": 920, "expect": "leftLongPress"},
-        {"atMs": 1500, "expect": "idle"}
+        {"atMs": 1900, "expect": "idle"}
       ]
     },
     {
@@ -39,7 +72,7 @@
         {"atMs": 0, "type": "leftDown", "point": {"x": 50, "y": 70}},
         {"atMs": 40, "type": "motion", "point": {"x": 62, "y": 70}},
         {"atMs": 40, "expect": "dragStart"},
-        {"atMs": 370, "expect": "drag"},
+        {"atMs": 480, "expect": "drag"},
         {"atMs": 799, "expect": "drag"},
         {"atMs": 800, "type": "leftUp"},
         {"atMs": 800, "expect": "dragEnd"},
@@ -51,11 +84,11 @@
       "steps": [
         {"atMs": 0, "type": "leftDown", "point": {"x": 50, "y": 70}},
         {"atMs": 40, "type": "motion", "point": {"x": 62, "y": 70}},
-        {"atMs": 370, "expect": "drag"},
-        {"atMs": 400, "type": "cancel"},
-        {"atMs": 405, "type": "leftUp"},
-        {"atMs": 405, "expect": "idle"},
-        {"atMs": 800, "expect": "idle"}
+        {"atMs": 480, "expect": "drag"},
+        {"atMs": 500, "type": "cancel"},
+        {"atMs": 505, "type": "leftUp"},
+        {"atMs": 505, "expect": "idle"},
+        {"atMs": 900, "expect": "idle"}
       ]
     },
     {
@@ -66,7 +99,7 @@
         {"atMs": 30, "type": "wheel", "wheelY": 1},
         {"atMs": 30, "expect": "wheelDown"},
         {"atMs": 60, "type": "wheel", "wheelY": 1},
-        {"atMs": 360, "expect": "idle"}
+        {"atMs": 500, "expect": "idle"}
       ]
     },
     {
@@ -95,7 +128,7 @@
         {"atMs": 1760, "type": "motion", "point": {"x": 180, "y": 100}},
         {"atMs": 1760, "expect": "fastOrbit"},
         {"atMs": 2900, "expect": "fastOrbit"},
-        {"atMs": 4000, "expect": "idle"}
+        {"atMs": 4400, "expect": "idle"}
       ]
     },
     {
@@ -127,10 +160,10 @@
         {"atMs": 300, "type": "middleUp"},
         {"atMs": 500, "type": "middleDown", "expect": "三次中键", "state": "兴奋"},
         {"atMs": 570, "type": "middleUp"},
-        {"atMs": 1500, "expect": "idle", "state": "兴奋"},
+        {"atMs": 1900, "expect": "idle", "state": "兴奋"},
         {"atMs": 3499, "expect": "idle", "state": "兴奋"},
         {"atMs": 3500, "expect": "平静下来", "state": "平静"},
-        {"atMs": 4400, "expect": "idle", "state": "平静"}
+        {"atMs": 4650, "expect": "idle", "state": "平静"}
       ]
     }
   ]

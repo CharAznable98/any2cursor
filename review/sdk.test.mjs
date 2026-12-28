@@ -13,21 +13,21 @@ function clipDurations(folder){
   return new Map(gltf.animations.map(a=>[a.name,
     Math.max(...a.samplers.map(s=>gltf.accessors[s.input].max[0]))*1000]));
 }
-const clips=clipDurations('pepper');
-const pepper=bindWork(parseManifest(read('examples/pepper/manifest.json')),[...clips.keys()]);
+const clips=clipDurations(traces.example);
+const gestures=bindWork(traces.work,[...clips.keys()]);
 const home=Object.freeze({id:'A',width:200,height:200});
 const side=Object.freeze({id:'B',width:1600,height:900});
 const input=(seq,atMs,type,display=home,x=120,y=120)=>({seq,atMs,type,point:{x,y},display});
-const basic={title:'x',model:'model.glb',position:{mode:'attach'},events:{idle:'breathe'}};
+const basic={title:'x',model:'model.glb',position:{mode:'attach'},events:{idle:'idle'}};
 test('runtime is an importable module with the same vocabulary and work files',()=>{
   assert.deepEqual(eventNames,events);
   assert.deepEqual(metricNames,Object.keys(metrics));
   assert.deepEqual(signalNames,Object.keys(signals));
-  assert.deepEqual(parseManifest(Buffer.from(serializeManifest(pepper))),pepper);
+  assert.deepEqual(parseManifest(Buffer.from(serializeManifest(gestures))),gestures);
   assert.deepEqual(step(basic.position,null,{x:7,y:4},home,20),{x:7,y:4});
 });
 for(const scenario of traces.cases)test('distributed engine and normalized session agree / '+scenario.name,()=>{
-  const session=createSession(pepper,clips,home,80),p=createPlayer(pepper,clips);
+  const session=createSession(gestures,clips,home,80),p=createPlayer(gestures,clips);
   let point={x:10,y:10},seq=0;
   for(const step of scenario.steps){
     if(step.point)point=step.point;
@@ -46,14 +46,14 @@ for(const scenario of traces.cases)test('distributed engine and normalized sessi
   }
 });
 test('runtime validates the real animation durations and isolates its active work from caller mutations',()=>{
-  const work=structuredClone(pepper),d=new Map(clips);
+  const work=structuredClone(gestures),d=new Map(clips);
   const p=createPlayer(work,d,0);
-  work.events.idle='shake';d.clear();
-  assert.equal(p.tick(0).clip,'breathe');
+  work.events.idle='leftPaw';d.clear();
+  assert.equal(p.tick(0).clip,'idle');
   p.input('middleDown',500);
-  assert.equal(p.tick(1050).clip,'breathe');
-  assert.throws(()=>createPlayer(basic,new Map([['breathe',0]])),{code:'CLIP'});
-  assert.throws(()=>createPlayer(basic,new Map([['breathe',Infinity]])),{code:'CLIP'});
+  assert.equal(p.tick(1050).clip,'idle');
+  assert.throws(()=>createPlayer(basic,new Map([['idle',0]])),{code:'CLIP'});
+  assert.throws(()=>createPlayer(basic,new Map([['idle',Infinity]])),{code:'CLIP'});
   assert.throws(()=>createPlayer(basic,new Map([['missing',250]])),{code:'CLIP'});
   assert.throws(()=>createPlayer(basic,clips,NaN),{code:'INPUT'});
 });
@@ -66,7 +66,7 @@ test('mixed-scale negative-origin coordinates normalize to the same display-loca
   assert.throws(()=>macPoint(win,NaN,0),{code:'INPUT'});
 });
 test('fixed works keep the selected monitor; distance and orbit become unavailable off screen',()=>{
-  const s=createSession(pepper,clips,home,80);
+  const s=createSession(gestures,clips,home,80);
   s.accept(input(1,0,'motion',home,101,102));
   s.accept(input(2,10,'motion',side,105,110));
   s.accept(input(3,10,'leftDown',side,105,110));
@@ -114,13 +114,9 @@ test('duplicate sequence numbers, reverse time and malformed samples do not modi
   s.accept(input(3,110,'leftUp'));
   assert.throws(()=>s.frame(100),{code:'INPUT'});
 });
-function blocks(file){
-  return [...read('docs/'+file+'.md').toString().matchAll(/\x60{3}json\n([\s\S]*?)\n\x60{3}/g)].map(m=>JSON.parse(m[1]));
-}
-test('published independent orbit example selects a different clip in each direction',()=>{
-  const [minimal,extensions]=blocks('05-fast-orbit');
-  const example={...minimal,...extensions};
-  for(const [direction,turns,clip] of [[1,2,'dizzy'],[-1,1.5,'stretch']]){
+test('independent orbit rules select a different clip in each direction',()=>{
+  const example=traces.directional;
+  for(const [direction,turns,clip] of [[1,2,'fall'],[-1,1.5,'stretch']]){
     const p=createPlayer(example,clips);
     for(let i=0;i<=72;i++){
       const a=direction*turns*2*Math.PI*i/72;
@@ -129,20 +125,20 @@ test('published independent orbit example selects a different clip in each direc
     assert.equal(p.tick(1440).clip,clip);
   }
 });
-const recipes=blocks('06-rules');
+const {recipes}=traces;
 const recipe=id=>recipes.find(rule=>rule.id===id);
-test('published Pepper recipes bind to real clips and play the advertised results',()=>{
+test('gesture recipes bind to real clips and play the advertised results',()=>{
   assert.deepEqual(recipes.map(r=>r.id).sort(),
-    ['停留歪头','点黄衫抱币','向右加速','招呼','两次招手','平静恢复','水平甩动'].sort());
-  const setup=(...ids)=>createSession({...pepper,events:{idle:'breathe'},rules:ids.map(recipe)},clips,home,80);
-  const stay=setup('停留歪头');
+    ['停留喵叫','点黄衫抱币','向右加速','招呼','两次招手','平静恢复','水平甩动'].sort());
+  const setup=(...ids)=>createSession({...gestures,events:{idle:'idle'},rules:ids.map(recipe)},clips,home,80);
+  const stay=setup('停留喵叫');
   stay.accept(input(0,0,'motion'));
-  assert.equal(stay.frame(2000).playback.clip,'tilt');
+  assert.equal(stay.frame(2000).playback.clip,'meow');
   const accel=setup('向右加速');
   accel.accept(input(0,0,'leftDown'));
   accel.accept(input(1,2,'motion'));
   accel.accept(input(2,12,'motion',home,135,120));
-  assert.equal(accel.frame(12).playback.clip,'trot');
+  assert.equal(accel.frame(12).playback.clip,'run');
   const seq=setup('招呼');
   seq.accept(input(0,0,'leftDown',home,180));
   seq.accept(input(1,50,'leftUp',home,180));
@@ -155,14 +151,14 @@ test('published Pepper recipes bind to real clips and play the advertised result
   state.accept(input(1,50,'middleUp'));
   state.accept(input(2,160,'middleDown'));
   assert.equal(state.inspect().state,'兴奋');
-  assert.equal(state.frame(3160).playback.clip,'tilt');
+  assert.equal(state.frame(3160).playback.clip,'meow');
   assert.equal(state.inspect().state,'平静');
   const script=setup('水平甩动');
   script.accept(input(0,0,'motion',home,20));
   script.accept(input(1,20,'motion',home,57));
-  assert.equal(script.frame(20).playback.clip,'swat');
+  assert.equal(script.frame(20).playback.clip,'leftPaw');
 });
-test('published shirt region matches Kotone Nunu and only overrides left clicks',()=>{
+test('shirt region matches Kotone Nunu and only overrides left clicks',()=>{
   const work=parseManifest(read('examples/nunu-desktop/manifest.json'));
   const durations=clipDurations('nunu-desktop');
   const shirt=recipe('点黄衫抱币');
@@ -190,11 +186,11 @@ test('published shirt region matches Kotone Nunu and only overrides left clicks'
     click('middle',.6,0,'wave');
   }
 });
-test('the distributed command-line example runs exactly as printed in the integration guide',async()=>{
+test('the distributed command-line example matches its source and runs',async()=>{
   const {execFileSync}=await import('node:child_process');
   const {fileURLToPath}=await import('node:url');
   const path=fileURLToPath(new URL('dist/engine/example.mjs',import.meta.url));
-  const text=read('docs/02-architecture.md').toString().match(/\x60{3}js\n([\s\S]*?)\n\x60{3}/)[1];
+  const text=read('review/example.mjs').toString().trim();
   assert.equal(readFileSync(path,'utf8').trim(),text);
   const output=execFileSync(process.execPath,[path],{encoding:'utf8'});
   assert.deepEqual(output.trim().split(/\r?\n/),['Glow','Float']);

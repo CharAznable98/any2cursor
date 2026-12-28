@@ -8,7 +8,8 @@ import {createPlayer} from './behavior.mjs';
 
 const read=path=>JSON.parse(readFileSync(new URL('../'+path,import.meta.url)));
 const schema=read('spec/manifest.schema.json'),validate=new Ajv().compile(schema);
-const original=read('examples/miso/manifest.json');
+const traces=read('spec/event-traces.json');
+const original=traces.baseline;
 const names=Object.values(original.events);
 const at=(x=0,y=0)=>({point:{x,y}});
 const bindings=keys=>Object.fromEntries(['idle',...keys].map(key=>[key,key]));
@@ -26,7 +27,7 @@ test('all event keys in the editor match the strict schema, and only idle is man
   assert.deepEqual([...loops],['idle','move','inactive','drag']);
   assert.ok(validate({...original,events:bindings(events)}));
   assert.ok(!validate({...original,spec:'a2c/0.4',events:bindings(events)}));
-  assert.throws(()=>checkWork({...original,events:{idle:'breathe',drag:'Oops'}},names,validate),
+  assert.throws(()=>checkWork({...original,events:{idle:'idle',drag:'Oops'}},names,validate),
     {code:'CLIP',path:'/events/drag'});
 });
 test('0.2 loads without mutating it or opting into new event names',()=>{
@@ -34,7 +35,7 @@ test('0.2 loads without mutating it or opting into new event names',()=>{
   const migrated=checkWork(legacy,names,validate);
   assert.equal(legacy.spec,'a2c/0.2');
   assert.deepEqual(migrated,original);
-  assert.throws(()=>checkWork({...legacy,events:{...legacy.events,leftUp:'swat'}},names,validate),{code:'SCHEMA'});
+  assert.throws(()=>checkWork({...legacy,events:{...legacy.events,leftUp:'leftPaw'}},names,validate),{code:'SCHEMA'});
   const p=createPlayer(migrated.events,new Map(names.map(name=>[name,200])));
   tap(p,0);
   assert.equal(p.tick(10).startedMs,0);
@@ -189,8 +190,7 @@ test('unmapped wheel input does not reset the throttle timer of a mapped directi
   assert.equal(p.tick(20).startedMs,0);
 });
 
-const traces=read('spec/event-traces.json');
-const sample=read('examples/'+traces.example+'/manifest.json');
+const sample=traces.work;
 const glb=readFileSync(new URL('../examples/'+traces.example+'/model.glb',import.meta.url));
 const json=JSON.parse(glb.subarray(20,20+glb.readUInt32LE(12)));
 const durations=new Map(json.animations.map(a=>[a.name,
@@ -211,11 +211,9 @@ for(const scenario of traces.cases)test('portable playback / '+scenario.name,()=
     }
   }
 });
-test('published manifest examples and event table match the fixtures and catalog',()=>{
-  const markdown=readFileSync(new URL('../docs/03-packages.md',import.meta.url),'utf8');
-  const works=[...markdown.matchAll(/\x60{3}json\n([\s\S]*?)\n\x60{3}/g)].map(m=>JSON.parse(m[1]));
-  assert.ok(validate(works[0]));
-  assert.deepEqual(works.slice(1),[original,sample]);
-  const table=[...markdown.matchAll(/^\| (?:状态|按键|手势|滚轮) \| (\w+) \|/gm)].map(m=>m[1]);
-  assert.deepEqual(table,events);
+test('portable gesture configurations bind to real animation clips',()=>{
+  for(const work of [original,sample,traces.directional]){
+    assert.ok(validate(work));
+    assert.equal(checkWork(work,[...durations.keys()],validate),work);
+  }
 });

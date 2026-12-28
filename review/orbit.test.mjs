@@ -134,10 +134,10 @@ test('invalid target data interrupts partial angular history',()=>{
 test('fastOrbit validates a clip in this model, legacy works reject this new key',()=>{
   const read=path=>JSON.parse(readFileSync(new URL('../'+path,import.meta.url)));
   const validate=new Ajv().compile(read('spec/manifest.schema.json'));
-  const work=read('examples/pepper/manifest.json');
-  assert.equal(work.events.fastOrbit,'dizzy');
+  const work=read('spec/event-traces.json').directional;
+  assert.equal(work.events.fastOrbit,'fall');
   assert.ok(validate(work));
   for(const spec of ['a2c/0.2','a2c/0.3'])assert.ok(!validate({...work,spec}));
-  assert.throws(()=>checkWork(work,Object.values(work.events).filter(c=>c!=='dizzy'),validate),
+  assert.throws(()=>checkWork(work,['idle','stretch'],validate),
     {code:'CLIP',path:'/events/fastOrbit'});
 });

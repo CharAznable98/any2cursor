@@ -58,15 +58,17 @@ function Save-Panel([string]$name) {
         $g.Dispose()
         $bmp.Dispose()
         $processes = @(Get-Process -Name $processName)
-        if ($name -eq 'settings' -and $processes.Count -ne 2){throw 'Mouse worker is missing'}
+        if ($name -ne 'welcome' -and $processes.Count -ne 2){throw 'Mouse worker is missing'}
     } finally {
         if(!$app.HasExited){ $app.Kill(); $app.WaitForExit() }
     }
 }
 Save-Panel 'welcome'
-python "$PSScriptRoot/profile.py"
-if ($LASTEXITCODE){throw 'Could not stage the work'}
-Save-Panel 'settings'
-# The watchdog must exit even if its parent process was abruptly terminated.
-Start-Sleep -Seconds 2
-if (Get-Process -Name $processName -ErrorAction SilentlyContinue){throw 'Orphaned mouse worker'}
+foreach ($work in 'nunu-desktop', 'midnight') {
+    python "$PSScriptRoot/profile.py" $work
+    if ($LASTEXITCODE){throw "Could not stage $work"}
+    if ($work -eq 'nunu-desktop'){Save-Panel 'settings'} else {Save-Panel $work}
+    # The watchdog must exit even if its parent process was abruptly terminated.
+    Start-Sleep -Seconds 2
+    if (Get-Process -Name $processName -ErrorAction SilentlyContinue){throw 'Orphaned mouse worker'}
+}

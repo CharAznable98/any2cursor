@@ -6,7 +6,7 @@
   "scripts": {
     "test": "npm run build && tsc --strict --target ES2022 --module NodeNext --noEmit ../spec/ports.ts host-example.mts && node --test *.test.mjs",
     "build": "node build.mjs",
-    "fixtures": "node fixtures.mjs",
+    "fixtures": "python3 pack_samples.py",
     "schema": "node write-schema.mjs"
   },
   "engines": {

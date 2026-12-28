@@ -67,17 +67,16 @@ node build.mjs --nunu
 node dist/engine/example.mjs
 ```
 
-- `dist/Any2Cursor.html` 包含味噌和胡椒。`dist/Any2Cursor-Kotone-Nunu.html` 另外内置琴音努努。网页中的手势只作用于预览区。
-- `dist/engine/` 包含独立运行时、类型声明和许可文件。参阅[集成说明](docs/02-architecture.md)。
-- `npm run fixtures` 会重建味噌和胡椒并覆盖对应的示例。重建琴音努努请看美术目录中的 `art/nunu/BUILD.md`。
-- `npm run schema` 会更新 `spec/manifest.schema.json`。作品结构和规则见[作品标准](docs/03-packages.md)和[规则说明](docs/06-rules.md)。
+- 两个页面都包含琴音努努和黑猫。`dist/Any2Cursor.html` 默认打开 Midnight，`dist/Any2Cursor-Kotone-Nunu.html` 默认打开琴音努努。网页中的手势只作用于预览区。
+- `dist/engine/` 包含独立运行时、类型声明、示例程序和许可文件。
+- `npm run fixtures` 按 `examples/works.json` 打包两份示例，写入 `dist/samples/`。重建琴音努努请看 `art/nunu/BUILD.md`。
+- `npm run schema` 会更新 `spec/manifest.schema.json`。两份示例清单都可以作为自定义规则的参考。
 
 桌面版作品包需要在完整仓库的 `desktop/` 目录单独生成。
 
 ```sh
 npm run work -- pack ../examples/nunu-desktop release/works/Kotone-Nunu-Cursor.zip
-npm run work -- pack ../examples/miso release/works/Miso-Cursor.zip
-npm run work -- pack ../examples/pepper release/works/Pepper-Cursor.zip
+npm run work -- pack ../examples/midnight release/works/Midnight-Cursor.zip
 ```
 
 ## 用 GitHub Actions 发布
@@ -91,11 +90,11 @@ gh workflow run release.yml
 - 工作流从完整 Git 历史中查找三段纯数字版本。首次为 `1.0.0`，此后取最高版本并递增末位，无需填写版本、修改 package.json 或预先创建 Git 标签。旧预览版不参与编号。
 - 发布任务串行排队，使用本次运行对应的提交。重新运行时优先使用该提交已有的版本，若提交没有版本且不包含最新正式版，则停止发布，避免旧代码成为最新版。
 - 用 `gh workflow run release.yml --ref 分支名 -f verify_only=true` 可以单独构建和检查界面。此模式跳过发布和打标签。运行记录内可以下载两个系统的原生窗口截图。
-- 发布前在 Mac 上挂载两个 DMG，检查 UDRO 格式、架构、签名及「应用程序」链接。复制本机架构的应用，推出镜像后启动。在 Mac 和 Windows x64 上检查首次打开与载入琴音努努后的文字对齐、按钮位置、预览和 Windows 鼠标进程。两份截图只存在于运行记录，不放在发布附件中。
-- 四个应用包和三个作品包通过校验后，发布任务才会为本次提交创建缺失的 Git 标签。已有标签不会移动。
+- 发布前在 Mac 上挂载两个 DMG，检查 UDRO 格式、架构、签名及「应用程序」链接。复制本机架构的应用，推出镜像后启动。在 Mac 和 Windows x64 上检查首次打开、载入琴音努努和切换到 Midnight 后的文字对齐、按钮位置、预览和 Windows 鼠标进程。截图仅保存在运行记录中。
+- 四个应用包和两个作品包通过校验后，发布任务才会为本次提交创建缺失的 Git 标签。已有标签不会移动。
 - 仓库需允许 GitHub Actions 和 GitHub 官方动作。工作流使用本次运行的 `GITHUB_TOKEN`，无需配置个人令牌或签名密钥。
-- 只读构建任务在 Ubuntu 上交叉编译 Windows 和 macOS 的 x64、ARM64 应用，打包琴音努努、味噌、胡椒和 `SHA256SUMS.txt`。只有发布任务申请 `contents: write`。Windows 包没有发布者签名，macOS 包使用临时签名，未经 Apple 公证。
-- 同名草稿会沿用已有标题和说明。新版本使用 `scripts/release/notes.md` 生成下载链接和签名提示。上传后再次核对标签指向和八个附件的大小、SHA-256，全部符合才公开。
+- 只读构建任务在 Ubuntu 上交叉编译 Windows 和 macOS 的 x64、ARM64 应用，打包琴音努努、Midnight和 `SHA256SUMS.txt`。只有发布任务申请 `contents: write`。Windows 包没有发布者签名，macOS 包使用临时签名，未经 Apple 公证。
+- 同名草稿会沿用已有标题和说明。新版本使用 `scripts/release/notes.md` 生成下载链接和签名提示。上传后再次核对标签指向和七个附件的大小、SHA-256，全部符合才公开。
 - 中途失败时，在 Actions 的原运行记录中选择 **Re-run failed jobs**。若构建产物已过期，选择 **Re-run all jobs**。重跑会复用草稿中校验相符的附件，替换同名的损坏或未完成附件。遇到额外附件、多个同名草稿或标签移动时会停止。已公开的版本会跳过，修订时请用新标签。
 
 ### 本地检查发布包
@@ -116,7 +115,7 @@ node scripts/release/build.mjs 1.0.0
 - 完整仓库的 `review/` 提供独立作者工具。安装该目录的 npm 依赖后，执行 `npm test --prefix review` 和 `npm run integration --prefix desktop`。后者以相同的作品和鼠标样本驱动两套实现，逐帧核对事件、位移、转向、步态和动作时间。
 - Windows 可在 `desktop/` 运行 `zig cc -O2 tests/windows-cursor.c -luser32 -lgdi32 -o out/cursor-test.exe`，再运行 `.\out\cursor-test.exe`。它仅创建私有光标，不改系统方案。
 - 在完整仓库中，可在 GitHub Actions 的 Release Any2Cursor 工作流选中验证选项，或执行 `gh workflow run release.yml --ref <分支> -f verify_only=true`。验证模式只构建和检查，不创建标签或 Release。任务使用 GitHub 托管的 macOS 和 Windows 环境启动本次构建，窗口截图保存到 `Panel-*` 产物，保留 7 天。
-- 运行目标系统验收前请阅读[检查清单](docs/04-validation.md)，关注透明窗口、跨屏、光标恢复和暂停行为。
+- 在目标系统上核对透明窗口、跨屏、光标恢复和暂停行为。
 
 以下 Rust 工具可以直接读取外部作品，无需运行桌面程序。在 `desktop/` 中将路径换成要检查的作品。`profile` 测 300 帧的运行逻辑与软件光栅耗时，结果不包含窗口合成、GPU 或真实输入延迟。`replay` 接受每行一条的 JSON，输出时间、动作、位置和状态。在作品和尺寸后可依次指定图像边长、音量和帧率，例如 `96 0 0 120`。用环境变量 `A2C_TRACK_NODES=Head,Foot.L,Foot.R` 可记录绘制帧的节点位置及运动状态。可选的像素和音频输出格式见 [replay.rs](desktop/examples/replay.rs)。
 

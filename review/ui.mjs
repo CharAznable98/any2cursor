@@ -568,7 +568,7 @@ async function main(){
       }catch(e){report(e);}
       finally{el('sendDesktop').disabled=false;}
     };
-  }else await example(Object.keys(sample).at(-1));
+  }else await example(initialSample);
   if(!current)throw new Error('无法打开当前作品');
   el('orbitDemo').onclick=()=>demonstrate('orbit');
   el('overview').onclick=()=>{

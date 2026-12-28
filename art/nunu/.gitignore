@@ -1,3 +1,5 @@
 __pycache__/
-build
-*.blend1
+build/
+*.png
+*.webp
+*.pdf

@@ -1,7 +1,8 @@
 // Source distribution for the app. Use an allow-list, never the workspace
 // tree or previous release output. It can rebuild itself without the art repo.
 import {mkdir,readFile,readdir,rename,rm} from 'node:fs/promises';
-import {createWriteStream} from 'node:fs';
+import {createWriteStream,existsSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {pipeline} from 'node:stream/promises';
 import {join,posix,resolve} from 'node:path';
 import {ZipFile} from 'yazl';
@@ -9,16 +10,20 @@ import {root} from './targets.mjs';
 import {randomUUID} from 'node:crypto';
 
 const project=resolve(root,'..');
-const files=['LICENSE','BUILD.md','spec/manifest.schema.json','spec/ports.ts','spec/event-traces.json',
+const files=['LICENSE','BUILD.md','spec/manifest.schema.json','spec/ports.ts',
   'desktop/package-lock.json','desktop/Cargo.toml','desktop/Cargo.lock','desktop/.gitignore','desktop/README.md',
   'desktop/tests/import.rs','desktop/tests/shell.c','desktop/tests/build.test.mjs','desktop/tests/windows-cursor.c'];
+// In a checkout exclude untracked experiments even when they look like source.
+// An extracted source bundle remains buildable without Git.
+const tracked=existsSync(join(project,'.git'))?
+  new Set(execFileSync('git',['ls-files','-z'],{cwd:project,encoding:'utf8'}).split('\0')):null;
 for(const sub of ['assets','build','native','src','examples']){
-  for(const file of (await readdir(join(root,sub))).sort()){
-    if(/\.(?:c|cpp|m|h|mjs|svg|png|txt|md|rs|metal|hlsl|inc)$/.test(file))files.push('desktop/'+sub+'/'+file);
+  const entries=await readdir(join(root,sub),{withFileTypes:true});
+  for(const entry of entries.sort((a,b)=>a.name.localeCompare(b.name,'en'))){
+    const file='desktop/'+sub+'/'+entry.name;
+    if(!entry.isFile()||entry.name.startsWith('.')||(tracked&&!tracked.has(file)))continue;
+    if(/\.(?:c|cpp|m|h|mjs|svg|png|txt|md|rs|metal|hlsl|inc)$/.test(file))files.push(file);
   }
-}
-for(const name of (await readdir(join(project,'docs'))).sort()){
-  if(/^\d+-[\w-]+\.md$/.test(name)||['welcome.png','library.png','region.png'].includes(name))files.push('docs/'+name);
 }
 const output=join(root,'release/Any2Cursor-Core-Source.zip');
 await mkdir(join(root,'release'),{recursive:true});

@@ -1,6 +1,6 @@
 """Bundle and re-open the model packages. Uses only assembled local files."""
 from pathlib import Path
-import json,os,sys
+import json,os,subprocess,sys
 from zipfile import ZipFile,ZIP_DEFLATED
 from hashlib import sha256
 
@@ -27,22 +27,29 @@ def pack(name,entries):
 
 parts=('model.glb','manifest.json')
 cursor={name:repo/'examples/nunu-desktop'/name for name in parts}
-detail={name:repo/'examples/nunu'/name for name in parts}
+detail={name:build/'detail'/name for name in parts}
 def sources():
-    # Include both local example definitions so that the editor build has
-    # the same inputs. Models under test will be rebuilt from scratch.
+    # The desktop manifest is the source for both editions of Kotone Nunu.
     files={'LICENSE':repo/'LICENSE','重建说明.txt':here/'重建说明.txt'}
-    for p in sorted(here.iterdir()):
-        if p.is_file() and p.suffix in ('.cpp','.py','.html','.css','.mjs','.sh','.md'):
-            files[p.relative_to(repo).as_posix()]=p
-    for d in ('review','spec','examples/miso','examples/pepper'):
-        for p in sorted((repo/d).iterdir()):
-            if p.is_file() and not p.name.startswith('.'):
-                files[p.relative_to(repo).as_posix()]=p
-    # The SDK tests run the published examples directly from these files.
-    for doc in ('02-architecture','03-packages','05-fast-orbit','06-rules'):
-        files[f'docs/{doc}.md']=repo/'docs'/f'{doc}.md'
-    files['examples/nunu/manifest.json']=detail['manifest.json']
+    tracked = None
+    if (repo/'.git').exists():
+        tracked = set(subprocess.check_output(['git','ls-files','-z'],cwd=repo).decode().split('\0'))
+    for directory, suffixes in {
+        'art/nunu': ('.cpp','.py','.html','.css','.mjs','.sh','.md'),
+        'review': ('.py','.mjs','.mts','.html','.css','.json'),
+        'spec': ('.json','.ts')
+    }.items():
+        for p in sorted((repo/directory).iterdir()):
+            path = p.relative_to(repo).as_posix()
+            if p.is_symlink() or not p.is_file() or p.name.startswith('.') or p.suffix not in suffixes:
+                continue
+            if tracked is None or path in tracked:
+                files[path]=p
+    for file in (*parts,'README.md'):
+        path='examples/midnight/'+file
+        files[path]=repo/path
+    files['examples/works.json']=repo/'examples/works.json'
+    files['examples/nunu-desktop/manifest.json']=cursor['manifest.json']
     return files
 if '--source' in sys.argv:
     pack('Kotone-Nunu-Source.zip',sources())

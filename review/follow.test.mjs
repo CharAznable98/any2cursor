@@ -40,7 +40,7 @@ const starts=(frames,clip)=>frames.filter((f,i)=>f.playback.clip===clip&&
 const line=speed=>(t,d)=>[d+speed*t,0];
 
 test('Kotone Nunu uses a single authored manifest, with a distance floor and responsive spacing',()=>{
-  assert.deepEqual(parseManifest(read('nunu/manifest.json')),work);
+  assert.deepEqual(Object.keys(work.clipLabels).sort(),[...clips.keys()].sort());
   assert.deepEqual([72,96,144,192,260].map(gap),[62,62,84,110,147]);
   for(let size=72;size<=260;size+=2){
     const d=gap(size);

@@ -1121,12 +1121,16 @@ impl Player {
                 Clock::Clip | Clock::Step => {}
             }
         }
-        if options.clock == Clock::Step
-            && !pose.base.looping
-            && !(self.held != 0 && options.hold.is_some_and(|t| pose.base.elapsed >= t))
-        {
-            pose.base.elapsed =
-                (pose.base.elapsed + seconds * 1000.).min(self.durations[pose.base.clip]);
+        if options.clock == Clock::Step && !pose.base.looping {
+            // A step can straddle the hold marker. Clamp the displayed sample
+            // so fractional frame times never let a held paw jump past it.
+            let length = self.durations[pose.base.clip];
+            let limit = if self.held != 0 {
+                options.hold.unwrap_or(length)
+            } else {
+                length
+            };
+            pose.base.elapsed = (pose.base.elapsed + seconds * 1000.).min(limit);
         }
         pose
     }

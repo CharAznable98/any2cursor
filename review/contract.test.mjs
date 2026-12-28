@@ -2,26 +2,30 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import Ajv from 'ajv/dist/2020.js';
-import {checkModel,checkWork,inspect,maxBytes} from './contract.mjs';
+import works from '../examples/works.json' with {type:'json'};
+import {checkLayers,checkModel,checkWork,inspect,maxBytes} from './contract.mjs';
 import {createPlayer,events,step} from './behavior.mjs';
 
 const read=path=>readFileSync(new URL('../'+path,import.meta.url));
 const schema=new Ajv().compile(JSON.parse(read('spec/manifest.schema.json')));
-const work=JSON.parse(read('examples/miso/manifest.json'));
-const model=read('examples/miso/model.glb');
+const {baseline:work,example}=JSON.parse(read('spec/event-traces.json'));
+const model=read('examples/'+example+'/model.glb');
 const gltf=JSON.parse(model.subarray(20,20+model.readUInt32LE(12)));
 const names=checkModel(gltf);
 const durations=new Map(names.map(name=>[name,300]));
 const player=()=>createPlayer(work.events,durations);
-for(const id of ['miso','pepper']){
+for(const id of Object.values(works)){
   test(id+' / self-contained model and event names',async()=>{
     const m=JSON.parse(read('examples/'+id+'/manifest.json'));
-    const {names,issues}=await inspect(read('examples/'+id+'/model.glb'));
-    assert.equal(issues.numErrors+issues.numWarnings,0);
-    assert.equal(names.length,id==='miso'?8:9);
+    const {names,issues,bones,nodes}=await inspect(read('examples/'+id+'/model.glb'));
+    assert.equal(issues.numErrors,0);
+    assert.equal(issues.truncated,false);
+    assert.equal(names.length,17);
+    assert.equal(m.rules.length,id==='midnight'?6:11);
+    checkLayers(m,bones,nodes);
     assert.ok(Object.keys(m.events).every(id=>events.includes(id)));
     assert.ok(!Object.hasOwn(m,'spec'));
-    assert.equal(Object.keys(m.events).length,id==='miso'?8:14);
+    assert.equal(Object.keys(m.events).length,7);
     assert.equal(checkWork(m,names,schema),m);
     assert.ok(!m.cursor);
   });
@@ -35,8 +39,8 @@ test('a single named clip and an attached model suffice',()=>{
 });
 for (const [code,delta] of [
   ['SPEC',{spec:'a2c/0.1'}],['SCHEMA',{title:'  '}],['SCHEMA',{model:'../model.glb'}],
-  ['SCHEMA',{script:'run'}],['SCHEMA',{events:{move:'trot'}}],
-  ['SCHEMA',{events:{idle:'breathe',unknown:'swat'}}],['CLIP',{events:{idle:'missing'}}],
+  ['SCHEMA',{script:'run'}],['SCHEMA',{events:{move:'run'}}],
+  ['SCHEMA',{events:{idle:'idle',unknown:'leftPaw'}}],['CLIP',{events:{idle:'missing'}}],
   ['SCHEMA',{position:{mode:'attach',speed:100}}],['SCHEMA',{position:{mode:'fixed',x:1.1,y:0}}],
   ['SCHEMA',{position:{mode:'follow',speed:0,distance:140}}],['SCHEMA',{cursor:'https://example.org'}]
 ])test(code+' '+JSON.stringify(delta),()=>assert.throws(()=>checkWork({...work,...delta},names,schema),{code}));
@@ -55,6 +59,14 @@ test('bad length or excess bytes fail before the decoder',async()=>{
   await assert.rejects(inspect(model.subarray(0,100)),{code:'GLTF'});
   await assert.rejects(inspect({byteLength:maxBytes+1}),{code:'LIMIT'});
 });
+test('zero-weight joint warnings cannot hide an invalid animation sample',async()=>{
+  const broken=Buffer.from(model);
+  const output=gltf.animations.at(-1).samplers.at(-1).output;
+  const accessor=gltf.accessors[output],view=gltf.bufferViews[accessor.bufferView];
+  const bin=28+broken.readUInt32LE(12);
+  broken.writeFloatLE(NaN,bin+(view.byteOffset??0)+(accessor.byteOffset??0));
+  await assert.rejects(inspect(broken),{code:'GLTF'});
+});
 test('stop fires once 120 ms after the last movement',()=>{
   const p=player();
   assert.equal(p.tick(0).event,'idle');
@@ -63,7 +75,7 @@ test('stop fires once 120 ms after the last movement',()=>{
   p.input('motion',65);
   assert.equal(move.event,'move');
   assert.equal(p.tick(184),move);
-  assert.deepEqual(p.tick(185),{event:'stop',clip:'brake',loop:false,startedMs:185});
+  assert.deepEqual(p.tick(185),{event:'stop',clip:'meow',loop:false,startedMs:185});
   assert.equal(p.tick(485).event,'idle');
   assert.equal(p.tick(490).event,'idle');
 });
@@ -79,7 +91,7 @@ test('button impulses win over wheel, stop and wake, then recompute state',()=>{
   p.input('wheel',20);
   assert.equal(p.tick(125).event,'leftDown');
   p.input('rightDown',130);
-  assert.equal(p.tick(130).clip,'tilt');
+  assert.equal(p.tick(130).clip,'rightPaw');
   assert.equal(p.tick(430).event,'idle');
   assert.equal(p.tick(7000).event,'inactive');
   p.input('leftDown',7001);

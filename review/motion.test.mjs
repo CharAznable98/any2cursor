@@ -73,3 +73,22 @@ test('a batched press sets the heading once and a throttled clock remains in rea
   assert.ok(Math.abs(Math.abs(player.trailYaw)-Math.PI/4)<1e-8);
   assert.equal(player.tick(310).elapsedMs,160);
 });
+
+test('a step across the hold marker stays at the authored pose until release',()=>{
+  for(const hz of [30,60,120]){
+    const p=createPlayer(sample(),clipTimes);
+    const time=i=>i*1000/hz;
+    p.tick(time(19));
+    p.input('leftDown',time(20),{point:{x:20,y:40},buttons:1});
+    let last=0;
+    for(let i=20;i<120;i++){
+      const {elapsedMs}=p.tick(time(i));
+      assert.ok(elapsedMs>=last&&elapsedMs<=160);
+      if(time(i)-time(20)>=160)assert.equal(elapsedMs,160);
+      last=elapsedMs;
+    }
+    p.input('leftUp',time(120),{point:{x:20,y:40},buttons:0});
+    assert.ok(p.tick(time(121)).elapsedMs>160);
+    assert.equal(p.tick(time(120)+650).clip,'idle');
+  }
+});

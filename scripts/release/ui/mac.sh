@@ -49,5 +49,7 @@ capture(){
     unset app
 }
 capture welcome
-python3 "$GITHUB_WORKSPACE/$dir/profile.py"
+python3 "$GITHUB_WORKSPACE/$dir/profile.py" nunu-desktop
 capture settings
+python3 "$GITHUB_WORKSPACE/$dir/profile.py" midnight
+capture midnight

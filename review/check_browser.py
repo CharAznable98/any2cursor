@@ -45,8 +45,29 @@ def check(page):
         return dict(name=value.suggested_filename, buffer=value.path().read_bytes(),
                     mimeType='application/json' if button == '#save' else 'model/gltf-binary')
 
+    traces = json.loads((root / 'spec/event-traces.json').read_text(encoding='utf8'))
+    cat = dict(name='model.glb', buffer=(root / 'examples/midnight/model.glb').read_bytes(),
+               mimeType='model/gltf-binary')
+
+    def preset(name):
+        upload(dict(name='manifest.json', buffer=json.dumps(traces[name]).encode(),
+                    mimeType='application/json'), cat)
+        assert recipe() == traces[name]
+        stage.evaluate("el=>el.scrollIntoView({block:'center'})")
+
+    assert recipe()['title'] == 'Midnight'
+    for name in ['nunu-desktop', 'midnight']:
+        source = root / 'examples' / name
+        page.click('[data-demo="'+name+'"]')
+        page.locator('[data-demo="'+name+'"][aria-pressed="true"]').wait_for()
+        assert recipe() == json.loads((source / 'manifest.json').read_text(encoding='utf8'))
+        assert page.locator('#count').inner_text() == '17 段动画'
+        assert download('#download')['buffer'] == (source / 'model.glb').read_bytes()
+    print('Both bundled works load and export their original models')
+
+    preset('work')
     assert page.locator('.binding').count() == 21
-    assert recipe()['events']['fastOrbit'] == 'dizzy'
+    assert recipe()['events']['fastOrbit'] == 'fall'
     assert 'spec' not in recipe()
     assert page.locator('#orbitGuide').is_visible()
     def row(key):
@@ -99,13 +120,13 @@ def check(page):
     open_template('sequence')
     page.fill('#ruleId','组合手势')
     page.fill('#when-within','600')
-    page.select_option('#ruleClip', 'tilt')
+    page.select_option('#ruleClip', 'meow')
     page.fill('#ruleCooldown','90')
     apply()
     assert recipe()['rules'][-1]['when']['sequence']['withinMs'] == 600
     page.click('[data-sim=sequence]')
     page.locator('[data-rule="组合手势"].active').wait_for(timeout=1600)
-    assert '组合手势 → tilt' in page.locator('#action').inner_text()
+    assert '组合手势 → meow' in page.locator('#action').inner_text()
     open_template('stay')
     page.fill('#when-ms','240')
     page.fill('#when-sub-value','28')
@@ -134,7 +155,7 @@ def check(page):
     page.fill('#when-degrees','270')
     page.fill('#when-withinMs','1000')
     page.select_option('#when-direction','cw')
-    page.select_option('#ruleClip','tilt')
+    page.select_option('#ruleClip','meow')
     apply()
     page.select_option('#orbitTarget','1')
     page.click('#orbitDemo')
@@ -174,48 +195,49 @@ def check(page):
     assert page.locator('#message.error').count()==1
     assert recipe()==new_work
     page.click('#monitor summary')
-    page.click('[data-demo=pepper]')
+    preset('work')
     page.locator('#rulesCount').filter(has_text='3').wait_for()
     print('Custom rule export/import, script rejection and rollback passed')
     page.click('#orbitDemo')
     page.locator('#orbitPointer').wait_for(state='visible', timeout=2000)
     playing('fastOrbit')
     assert page.locator('#degrees').inner_text() == '720° / 720°'
-    assert page.locator('#action').inner_text() == '快速环绕 → dizzy'
+    assert page.locator('#action').inner_text() == '快速环绕 → fall'
     if os.getenv('SCREENSHOT_DIR'):
         page.wait_for_timeout(475)
-        page.screenshot(path=str(Path(os.environ['SCREENSHOT_DIR'])/'dizzy.png'))
+        page.screenshot(path=str(Path(os.environ['SCREENSHOT_DIR'])/'fall.png'))
     playing('idle')
     page.click('[data-mode=attach]')
     assert page.locator('#orbitDemo').is_disabled()
     assert page.locator('#orbitGuide').is_hidden()
     page.click('[data-mode=fixed]')
-    rect = stage.bounding_box()
-    cx, cy = rect['x']+rect['width']/2, rect['y']+rect['height']/2
     def orbit(direction):
-        for i in range(21):
-            angle = direction * 2 * math.pi * i/10
-            page.mouse.move(cx+146*math.cos(angle), cy+136*math.sin(angle))
-            if i == 10:
+        stage.scroll_into_view_if_needed()
+        rect = page.locator('#orbitGuide').bounding_box()
+        radius = rect['width']/2
+        cx, cy = rect['x']+radius, rect['y']+rect['height']/2
+        for i in range(18):
+            angle = direction * 2 * math.pi * i/8
+            page.mouse.move(cx+radius*math.cos(angle), cy+radius*math.sin(angle))
+            if i == 8:
                 assert '快速环绕' not in page.locator('#action').inner_text()
     orbit(-1)
     playing('fastOrbit')
-    assert page.locator('#action').inner_text() == '快速环绕 → dizzy'
-    bind('fastOrbit','swat')
+    assert page.locator('#action').inner_text() == '快速环绕 → fall'
+    bind('fastOrbit','leftPaw')
     playing('idle')
     page.click('[data-mode=follow]')
     page.click('#orbitDemo')
     playing('fastOrbit')
-    assert page.locator('#action').inner_text() == '快速环绕 → swat'
+    assert page.locator('#action').inner_text() == '快速环绕 → leftPaw'
     bind('fastOrbit','')
     assert page.locator('#orbitTools').is_hidden()
     print('Orbit replay, counter-clockwise pointer, three positions and clip reassignment passed')
-    page.click('[data-demo=miso]')
-    page.locator('#message').filter(has_text='按下左键').wait_for()
+    preset('baseline')
     assert page.locator('.binding:visible').count() == 5
     assert 'spec' not in recipe()
     assert page.locator('#count-gesture').inner_text() == '0/7'
-    assert recipe()['events']['leftDown'] == 'swat'
+    assert recipe()['events']['leftDown'] == 'leftPaw'
     rect = stage.bounding_box()
     x, y = rect['x']+rect['width']*.67, rect['y']+rect['height']*.53
     page.mouse.move(x, y)
@@ -236,7 +258,7 @@ def check(page):
             key = row.get_attribute('data-event')
             if key not in recipe()['events']:
                 assert row.locator('button').is_disabled()
-                page.select_option('#map-'+key, 'tilt')
+                page.select_option('#map-'+key, 'meow')
             row.locator('button').click()
             playing(key)
     assert len(recipe()['events']) == 21
@@ -246,8 +268,7 @@ def check(page):
     original_model = download('#download')
     upload(all_mappings, original_model)
     assert recipe() == json.loads(all_mappings['buffer'])
-    page.click('[data-demo=miso]')
-    page.locator('#message').filter(has_text='按下左键').wait_for()
+    preset('baseline')
     assert len(recipe()['events']) == 8
     print('All 21 event slots, play buttons, mapping counts and round trip passed')
 
@@ -266,18 +287,17 @@ def check(page):
     assert page.locator('#model').bounding_box() == old
     page.click('[data-mode=follow]')
     page.locator('#position-speed').fill('720')
-    bind('leftDown','tilt')
+    bind('leftDown','meow')
     bind('stop','')
     page.select_option('#cursor','crosshair')
     page.fill('#title','我的第一个作品')
     expected = recipe()
     assert expected['position']['speed'] == 720 and expected['cursor'] == 'crosshair'
-    assert expected['events']['leftDown'] == 'tilt' and 'stop' not in expected['events']
+    assert expected['events']['leftDown'] == 'meow' and 'stop' not in expected['events']
     manifest, model = download('#save'), download('#download')
     assert json.loads(manifest['buffer']) == expected
-    assert model['buffer'] == (root / 'examples/miso/model.glb').read_bytes()
-    page.click('[data-demo=pepper]')
-    page.locator('#name').filter(has_text='胡椒').wait_for(state='visible')
+    assert model['buffer'] == (root / 'examples/midnight/model.glb').read_bytes()
+    preset('work')
     assert recipe()['position']['mode'] == 'fixed'
     page.click('#presetTab')
     assert page.locator('#list-gesture').is_visible()
@@ -307,8 +327,8 @@ def check(page):
     playing('wheelUp')
     page.mouse.wheel(0, 20)
     playing('wheelDown')
-    bind('middleUp','brake')
-    bind('leftUp','shake')
+    bind('middleUp','leftPaw')
+    bind('leftUp','rightPaw')
     page.mouse.move(x, y)
     page.mouse.down(button='middle')
     playing('middleDown')
@@ -338,16 +358,16 @@ def check(page):
     assert '旧清单' in page.locator('#message').inner_text()
     print('0.2 import and upgrade passed')
     upload(model)
-    assert recipe()['events'] == {'idle':'breathe'}
+    assert recipe()['events'] == {'idle':'idle'}
     upload(manifest, model)
     assert recipe() == expected
-    assert page.locator('#map-leftDown').input_value() == 'tilt'
+    assert page.locator('#map-leftDown').input_value() == 'meow'
     assert stage.evaluate("el=>getComputedStyle(el).cursor") == 'crosshair'
     page.mouse.click(x,y)
     playing('leftDown')
-    assert 'tilt' in page.locator('#action').inner_text()
+    assert 'meow' in page.locator('#action').inner_text()
     print('Position modes, mapping edits, GLB and JSON export/import passed')
-    broken = dict(manifest,buffer=manifest['buffer'].replace(b'tilt', b'missing'))
+    broken = dict(manifest,buffer=manifest['buffer'].replace(b'meow', b'missing'))
     for files in [(model,broken), (dict(model,buffer=b'invalid'),), (manifest,)]:
         upload(*files)
         assert page.locator('#message.error').count() == 1
@@ -355,26 +375,26 @@ def check(page):
     print('Bad file and missing clip rollback passed')
     upload(model)
     page.click('#companion')
-    for key, clip in [('Run','trot'),('Touch','tilt'),('Wave','swat'),('Rest','stretch')]:
+    for key, clip in [('Run','run'),('Touch','meow'),('Wave','leftPaw'),('Rest','stretch')]:
         page.select_option('#pick'+key, clip)
     page.fill('#pickRestMs', '3200')
     apply()
     quick = recipe()
-    assert quick['events']=={'idle':'breathe','middleDown':'swat'}
-    assert [r['clip'] for r in quick['rules']]==['trot','tilt','stretch']
+    assert quick['events']=={'idle':'idle','middleDown':'leftPaw'}
+    assert [r['clip'] for r in quick['rules']]==['run','meow','stretch']
     assert quick['rules'][2]['when']['all'][1]['value']==3200
-    assert quick['clipOptions']['tilt']['interrupt']=='chase'
+    assert quick['clipOptions']['meow']['interrupt']=='chase'
     page.click('#clipSettings')
-    page.select_option('#optionClip','swat')
+    page.select_option('#optionClip','leftPaw')
     page.fill('#optionHint','移动时按一下中键')
     page.select_option('#soundWave','triangle')
     page.fill('#notes','440，660')
     page.fill('#noteMs','85')
     apply()
     customized=recipe()
-    sound=customized['clipOptions']['swat']['sound']
+    sound=customized['clipOptions']['leftPaw']['sound']
     assert sound['notes']==[440,660] and sound['noteMs']==85 and sound['wave']=='triangle'
-    assert customized['clipOptions']['swat']['hint']=='移动时按一下中键'
+    assert customized['clipOptions']['leftPaw']['hint']=='移动时按一下中键'
     upload(download('#save'),model)
     assert recipe()==customized
     print('Bare GLB companion actions, sound, hint and rule re-import passed')
@@ -392,7 +412,7 @@ def check(page):
         if os.getenv('SCREENSHOT_DIR'):
             stage.screenshot(path=str(Path(os.environ['SCREENSHOT_DIR'])/(env+'.png')))
         print('External GLB passed', asset.name, names)
-    page.click('[data-demo=pepper]')
+    preset('work')
     page.locator('#orbitTools').wait_for(state='visible')
     for width in [1280,1024,900,768,425,390,360,320]:
         page.set_viewport_size({'width':width,'height':900})
