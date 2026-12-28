@@ -16,11 +16,11 @@ test('applications exclude works from the root and nested bundles',()=>{
   assert.ok(isApplicationPath('Any2Cursor.exe'));
 });
 
-test('each platform is subject to the same 5 MB download and extraction limits',()=>{
+test('each platform is subject to the same 5 MB download and installed size limits',()=>{
   assert.deepEqual(targets(['--all']),all);
   assert.deepEqual(all.map(appFile), [
     'Any2Cursor-Windows-x64.exe','Any2Cursor-Windows-arm64.exe',
-    'Any2Cursor-macOS-arm64.zip','Any2Cursor-macOS-x64.zip'
+    'Any2Cursor-macOS-arm64.dmg','Any2Cursor-macOS-x64.dmg'
   ]);
   assert.throws(()=>targets(['unknown']));
   enforceBudget('archive',5_000_000);

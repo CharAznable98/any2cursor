@@ -20,9 +20,18 @@ async function describe(dir,name){
   const path=join(dir,name);
   const stats=await lstat(path);
   assert.ok(stats.isFile()&&stats.size>0,'需要非空文件 '+name);
-  if(apps.includes(name))enforceBudget(name,stats.size);
   const hash=createHash('sha256');
-  for await(const chunk of createReadStream(path))hash.update(chunk);
+  if(apps.includes(name)){
+    enforceBudget(name,stats.size);
+    // The full bundle and signature checks run before staging. Recheck the
+    // container when receiving the build artifact in the publish job.
+    const data=await readFile(path);
+    if(name.endsWith('.dmg'))assert.equal(data.subarray(-512,-508).toString(),'koly','Expected a UDIF disk image: '+name);
+    else assert.equal(data.subarray(0,2).toString(),'MZ','Expected a standalone executable: '+name);
+    hash.update(data);
+  }else{
+    for await(const chunk of createReadStream(path))hash.update(chunk);
+  }
   return {name,size:stats.size,digest:'sha256:'+hash.digest('hex')};
 }
 

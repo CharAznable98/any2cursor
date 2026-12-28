@@ -17,3 +17,8 @@ signer=apple-codesign-0.29.0-x86_64-unknown-linux-musl
 download "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/$signer.tar.gz" \
   "$signer.tar.gz" dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
 tar -xzf "$out/$signer.tar.gz" -C "$out" --strip-components=1 "$signer/rcodesign"
+
+image=dmgr-cli-v0.1.1-x86_64-unknown-linux-musl
+download "https://github.com/worriedarrow/dmgr/releases/download/v0.1.1/$image.tar.gz" \
+  "$image.tar.gz" 67b4f367b8579e080d718f63a8eb09c6d82431824c0f467bb9064ce9ede3307c
+tar -xzf "$out/$image.tar.gz" -C "$out" --strip-components=1 "$image/dmgr"

@@ -66,6 +66,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
           ZIG: ${{ runner.temp }}/any2cursor/ziglang/zig
+          DMGR: ${{ runner.temp }}/any2cursor/dmgr
           RCODESIGN: ${{ runner.temp }}/any2cursor/rcodesign
         run: node scripts/release/build.mjs "$RELEASE_TAG"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -96,7 +97,7 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
           path: desktop/release/publish/
-      - name: Open the signed app bundle and capture its windows
+      - name: Mount both uncompressed DMGs and launch the installed app
         if: runner.os == 'macOS'
         run: bash scripts/release/ui/mac.sh
       - name: Open the standalone EXE and check the mouse worker

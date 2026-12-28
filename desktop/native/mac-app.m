@@ -279,7 +279,7 @@ static void fatal(void){
     closing=YES;shutdown_actor();
     NSAlert *alert=[[NSAlert alloc] init];
     [alert setMessageText:@"Any2Cursor 无法继续运行"];
-    [alert setInformativeText:@"请确认已完整解压应用程序并且有权保存本地作品。"];
+    [alert setInformativeText:@"请确认 Any2Cursor 有权在本机保存作品。"];
     [alert runModal];[alert release];
     [app terminate:nil];
 }
