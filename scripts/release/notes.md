@@ -2,7 +2,9 @@
 
 Any2Cursor 封装了鼠标追踪、事件识别、实时渲染和动画控制等底层能力，支持不同造型、不同骨骼结构的 3D 模型。
 
-你可以使用现成的作品，也可以亲手制作模型和动画，赋予它独特的互动方式，打造属于自己的鼠标桌宠。
+在应用里导入、切换和预览作品，调整显示大小、音量和帧率。想制作自己的桌宠，可以在 [manifest.json](https://github.com/{{repository}}/blob/{{tag}}/desktop/README.md#导入自己的模型) 里设置跟随方式、点击区域、动画和音效。
+
+**从旧版升级**　作品库和播放偏好会保留。应用里不再提供互动编辑器。以前在应用里改过互动，可以按[使用指南](https://github.com/{{repository}}/blob/{{tag}}/desktop/README.md#我的作品存在哪里)取出原配置，修改后重新导入。
 
 ## 先下载应用
 
@@ -17,10 +19,10 @@ Windows 下载单个 EXE，Mac 下载对应芯片的 DMG。每个应用都小于
 
 ## 选择作品
 
-应用和作品分开下载。已有作品 ZIP 或配套的 GLB 模型和配置文件时，可以直接导入。更新应用会保留作品库，想使用新版动作请另行导入新版作品。
+应用和作品分开下载。已有作品 ZIP 或配套的 GLB 模型和配置文件时，可以直接导入。想体验新动作，请下载并导入新版作品包。
 
-- [琴音努努](https://github.com/{{repository}}/releases/download/{{tag}}/Kotone-Nunu-Cursor.zip)　快速折返时会回头，追急了会向前扑倒。跑动时在角色外按左键或右键出拳，按中键招手。点她摸头，点黄衫抱币。
-- [黑猫 Midnight](https://github.com/{{repository}}/releases/download/{{tag}}/Midnight-Cursor.zip)　按左右键抬爪，按中键伸出双爪。滚动滚轮翻跟头，轻轻晃动鼠标会眯眼，快速来回晃会转晕。
+- [琴音努努](https://github.com/{{repository}}/releases/download/{{tag}}/Kotone-Nunu-Cursor.zip)　快速折返时会回头，追急了会向前扑倒。在角色外按左键或右键出拳，按中键招手。点她摸头，点黄衫抱币。松开按键，在 2.4 秒内沿同一方向绕她两圈，她会转晕。
+- [黑猫 Midnight](https://github.com/{{repository}}/releases/download/{{tag}}/Midnight-Cursor.zip)　左右键抬爪，滚动滚轮翻跟头，调节系统音量会冒出叫声气泡。放下鼠标和键盘十几秒，它可能会挑一件玩具。想和它一起玩，从托盘或菜单栏选「扔出或收起毛线球」，左键拖动后松手就能把球甩出去。
 
 黑猫的角色与原始动作来自 [Cat Cursor](https://github.com/brocketdesign/cat-cursor)。
 
@@ -30,6 +32,6 @@ Windows 下载单个 EXE，Mac 下载对应芯片的 DMG。每个应用都小于
 2. 把作品 ZIP 拖进面板，或点「导入作品」选中它，无需解压作品。把鼠标移到面板外即可看到角色。
 3. 关掉面板后角色会继续运行。按 Ctrl + Alt + Shift + A（Mac 用 Control + Option + Shift + A）可暂停或继续。可以从系统托盘或菜单栏退出。
 
-点击会穿过角色，下方窗口也会收到操作。建议先点「怎么玩」试播。想听音效，在「播放设置」中调高音量。
+点击会穿过角色，下方窗口也会收到操作。想先试试动作，点「怎么玩」进入预览。作品默认静音，在「播放设置」里调高音量就能听到音效。
 
 [使用指南](https://github.com/{{repository}}/blob/{{tag}}/desktop/README.md) · [文件校验和](https://github.com/{{repository}}/releases/download/{{tag}}/SHA256SUMS.txt)
