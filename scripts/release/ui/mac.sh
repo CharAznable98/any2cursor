@@ -42,8 +42,12 @@ capture(){
     app=$!
     local id
     id=$(./window "$app")
-    sleep 2
-    screencapture -x -o -l "$id" "shots/$1.png"
+    if [[ "$1" == welcome ]]; then
+        sleep 2
+        screencapture -x -o -l "$id" "shots/$1.png"
+    else
+        "$GITHUB_WORKSPACE/$UI_PYTHON" "$GITHUB_WORKSPACE/$dir/preview.py" "$id" "shots/$1.png"
+    fi
     kill "$app"
     wait "$app" || true
     unset app

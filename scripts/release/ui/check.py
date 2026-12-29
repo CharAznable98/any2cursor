@@ -1,6 +1,7 @@
 """Check painted pixels, including native font metrics and alignment enums."""
 from pathlib import Path
 from PIL import Image
+from preview import client_top, preview_colors
 
 shots = Path("desktop/release/publish/shots")
 welcome = Image.open(shots / "welcome.png").convert("RGB")
@@ -9,11 +10,7 @@ midnight = Image.open(shots / "midnight.png").convert("RGB")
 assert welcome.width == settings.width == midnight.width, (welcome.size, settings.size, midnight.size)
 scale = welcome.width / 968
 assert scale in (1, 1.25, 1.5, 1.75, 2), ("unexpected display scale", welcome.size)
-# Windows captures the client area. AppKit includes the title bar and a
-# one-point separator over the top row of the content view. The visible
-# screen height can change between launches as the Dock adjusts.
-first_row = next(y for y in range(round(70 * scale)) if welcome.getpixel((100, y)) == (250, 250, 255))
-y0 = max(0, first_row - round(scale))
+y0 = client_top(welcome, scale)
 w = 968
 for name, image in [("welcome", welcome), ("settings", settings), ("midnight", midnight)]:
     height = round((image.height - y0) / scale)
@@ -63,10 +60,7 @@ for name, image in [("Kotone Nunu", settings), ("Midnight", midnight)]:
     # selector or a model editor in the same area must fail this smoke test.
     for x, y in [(553, 174), (830, 230), (513, 286)]:
         bounds(image, (x - 9, y - 9, x + 9, y + 9), lambda v: v < 155)
-    preview = image.crop((85 * scale, y0 + 180 * scale, 297 * scale, y0 + 329 * scale))
-    colors = preview.getcolors(preview.width * preview.height)
-    gold = sum(n for n, (r, g, b) in colors if r > 200 and g > 150 and r > b + 35 and g > b + 12)
-    dark = sum(n for n, (r, g, b) in colors if max(r, g, b) < 80)
+    gold, dark, minimum = preview_colors(image, scale, y0)
     print(name, "gold", gold, "dark", dark)
     foreground, other = (gold, dark) if name == "Kotone Nunu" else (dark, gold)
-    assert foreground > max(other, preview.width * preview.height * .02), (name, "unexpected preview")
+    assert foreground > max(other, minimum), (name, "unexpected preview")
