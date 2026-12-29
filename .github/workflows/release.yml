@@ -101,6 +101,13 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
           path: desktop/release/publish/
+      - name: Prepare screenshot checks
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then python -m venv .venv; else python3 -m venv .venv; fi
+          if [[ -e .venv/Scripts/python.exe ]]; then python=.venv/Scripts/python.exe; else python=.venv/bin/python; fi
+          "$python" -m pip install --only-binary=:all: Pillow==12.3.0
+          echo "UI_PYTHON=$python" >> "$GITHUB_ENV"
       - name: Mount both uncompressed DMGs and launch the installed app
         if: runner.os == 'macOS'
         run: bash scripts/release/ui/mac.sh
@@ -109,11 +116,7 @@ jobs:
         run: ./scripts/release/ui/windows.ps1
       - name: Verify visible text and controls
         shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then python -m venv .venv; else python3 -m venv .venv; fi
-          if [[ -e .venv/Scripts/python.exe ]]; then python=.venv/Scripts/python.exe; else python=.venv/bin/python; fi
-          "$python" -m pip install --only-binary=:all: Pillow==12.3.0
-          "$python" scripts/release/ui/check.py
+        run: '"$UI_PYTHON" scripts/release/ui/check.py'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
