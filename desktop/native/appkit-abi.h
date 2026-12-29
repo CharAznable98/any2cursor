@@ -69,6 +69,7 @@ __attribute__((objc_root_class)) @interface NSObject
 - (CGEventRef)CGEvent;
 - (NSUInteger)type;
 - (NSInteger)buttonNumber;
+- (double)scrollingDeltaX;
 - (double)scrollingDeltaY;
 - (double)timestamp;
 @end
@@ -136,6 +137,7 @@ enum { NSUTF8StringEncoding=4, NSModalResponseOK=1,
   NSWindowStyleMaskResizable=8,NSApplicationActivationPolicyRegular=0 };
 
 @interface NSString : NSObject
+- (NSString *)stringByAppendingString:(NSString *)other;
 + (id)stringWithUTF8String:(const char *)bytes;
 + (id)stringWithFormat:(NSString *)format,...;
 - (id)initWithData:(NSData *)data encoding:(NSUInteger)encoding;
@@ -197,6 +199,7 @@ enum { NSUTF8StringEncoding=4, NSModalResponseOK=1,
 - (void)setAutoenablesItems:(BOOL)value;
 @end
 @interface NSMenuItem:NSObject
+- (void)setHidden:(BOOL)value;
 + (NSMenuItem *)separatorItem;
 - (void)setSubmenu:(NSMenu *)menu;
 - (void)setTarget:(id)target;
@@ -407,3 +410,14 @@ extern void CGContextDrawImage(CGContextRef,NSRect,CGImageRef);
 @interface NSImage (Bitmap)
 - (id)initWithCGImage:(CGImageRef)image size:(NSSize)size;
 @end
+
+extern unsigned CGEventSourceCounterForEventType(int,unsigned);
+typedef struct { unsigned mSelector, mScope, mElement; } AudioObjectPropertyAddress;
+extern int AudioObjectGetPropertyData(unsigned,const AudioObjectPropertyAddress*,unsigned,const void*,unsigned*,void*);
+enum {
+    kAudioObjectSystemObject=1, kAudioHardwarePropertyDefaultOutputDevice=0x644f7574,
+    kAudioObjectPropertyScopeGlobal=0x676c6f62, kAudioDevicePropertyScopeOutput=0x6f757470,
+    kAudioDevicePropertyMute=0x6d757465, kCGBitmapByteOrder32Little=2<<12, kCGImageAlphaPremultipliedFirst=2
+};
+
+extern NSString *const NSWorkspaceWillLaunchApplicationNotification,*const NSWorkspaceDidLaunchApplicationNotification;

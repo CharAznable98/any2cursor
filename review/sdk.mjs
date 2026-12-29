@@ -17,7 +17,7 @@ export function bindWork(source,names){
   serializeManifest(work);
   return structuredClone(work);
 }
-function prepare(source,durations,startMs){
+function prepare(source,durations,startMs,seed){
   requireRule(Number.isFinite(startMs),'INPUT','/startMs','启动时间必须为单调时钟毫秒数。');
   const clips=new Map(durations);
   requireRule(clips.size>0&&clips.size<=64,'CLIP','/clips','请提供模型里的 1–64 段动画。');
@@ -28,16 +28,20 @@ function prepare(source,durations,startMs){
   const work=bindWork(source,[...clips.keys()]);
   for(const [name,option] of Object.entries(work.motion?.clips??{})){
     const end=clips.get(name), sync=option.strideSync;
+    for(const field of ['reenterMs','loopFromMs'])requireRule(!(option[field]>=end),'CLIP','/motion/clips/'+name+'/'+field,
+      '时间点应在片段结束前。');
+    requireRule(!((option.reenterMs??0)>option.holdAtMs),'CLIP','/motion/clips/'+name+'/reenterMs',
+      '重入点不能晚于按住时间点。');
     requireRule(!(option.holdAtMs>=end),'CLIP','/motion/clips/'+name,'按住时间点应在片段结束前。');
     requireRule(!sync||Math.max(sync.periodMs,sync.untilMs??0)<=end+.001,
       'CLIP','/motion/clips/'+name,'步伐周期和同步时间不能超过片段时长。');
   }
-  return {player:newPlayer(work,clips,startMs),position:work.position};
+  return {player:newPlayer(work,clips,startMs,seed),position:work.position};
 }
-export function createPlayer(source,durations,startMs=0){
-  return prepare(source,durations,startMs).player;
+export function createPlayer(source,durations,startMs=0,seed){
+  return prepare(source,durations,startMs,seed).player;
 }
-export function createSession(source,durations,display,radius,startMs=0,origin){
-  const {player,position}=prepare(source,durations,startMs);
+export function createSession(source,durations,display,radius,startMs=0,origin,seed){
+  const {player,position}=prepare(source,durations,startMs,seed);
   return makeSession(player,position,display,radius,startMs,origin);
 }

@@ -4,6 +4,7 @@
 #define _WIN32_WINNT 0x0a00
 #include <windows.h>
 #include "win-clock.h"
+#include "shell.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -91,8 +92,8 @@ static void mouse(const RAWMOUSE *m) {
     if (f & (right << 1)) { held &= ~2u; event("rightUp", p, 0); }
     if (f & RI_MOUSE_MIDDLE_BUTTON_DOWN) { held |= 4; event("middleDown", p, 0); }
     if (f & RI_MOUSE_MIDDLE_BUTTON_UP) { held &= ~4u; event("middleUp", p, 0); }
-    if (f & RI_MOUSE_WHEEL) event("wheel", p, -(SHORT)m->usButtonData);
-    if (f & RI_MOUSE_HWHEEL) event("wheel", p, 0);
+    if (f & RI_MOUSE_WHEEL) event("wheelWin", p, -(SHORT)m->usButtonData);
+    if (f & RI_MOUSE_HWHEEL) event("wheelWinX", p, (SHORT)m->usButtonData);
 }
 
 // Standard shared cursor roles only. The OS takes ownership on success.
@@ -101,6 +102,11 @@ static const WORD roles[] = {32512,32513,32514,32515,32516,32642,32643,32644,326
 static HCURSOR saved[ROLE_COUNT];
 static BOOL replaced[ROLE_COUNT];
 static char current = 'S';
+static BYTE custom[CURSOR_BYTES];
+static unsigned custom_left;
+static DWORD hot(char design,unsigned k,LONG size){
+    return design=='U'?(DWORD)custom[k]*(DWORD)size/32:(DWORD)size/2;
+}
 
 static BOOL restore(void) {
     BOOL ok = TRUE;
@@ -158,6 +164,11 @@ static HCURSOR makeCursor(char style, WORD role) {
     HBITMAP color = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &data, NULL, 0);
     if (!color) return NULL;
     for (int y=0; y<size; y++) for (int x=0; x<size; x++) {
+        if(style=='U'){
+            int src=(y*32/size)*32+x*32/size;
+            memcpy((BYTE *)data+4*(y*size+x),custom+2+4*src,4);
+            continue;
+        }
         unsigned b=0,g=0,r=0,a=0;
         for (int i=0; i<4; i++) for (int j=0; j<4; j++) {
             DWORD v = pixel((x-size/2+(i-1.5)/4)*32/size, (y-size/2+(j-1.5)/4)*32/size, style, role);
@@ -167,7 +178,7 @@ static HCURSOR makeCursor(char style, WORD role) {
     }
     BYTE zeros[128*128/8] = {0};
     HBITMAP mask = CreateBitmap(size,size,1,1,zeros);
-    ICONINFO icon = {FALSE, (DWORD)size/2, (DWORD)size/2, mask, color};
+    ICONINFO icon = {FALSE, hot(style,0,size), hot(style,1,size), mask, color};
     HCURSOR result = mask ? CreateIconIndirect(&icon) : NULL;
     if (mask) DeleteObject(mask);
     DeleteObject(color);
@@ -177,15 +188,15 @@ static HCURSOR makeCursor(char style, WORD role) {
 // Both built-in designs are color cursors with a centered click hotspot.
 // Some desktop environments acknowledge SetSystemCursor but ignore it.
 // Check the shared arrow, not the foreground app's possibly private cursor.
-static BOOL hasCenteredHotspot(HCURSOR cursor) {
+static BOOL hasHotspot(HCURSOR cursor,char design) {
     ICONINFO icon = {0};
     BITMAP bitmap = {0};
     if (!cursor || !GetIconInfo(cursor, &icon)) return FALSE;
     BOOL ok = !icon.fIcon && icon.hbmColor &&
         GetObjectW(icon.hbmColor, sizeof bitmap, &bitmap) == sizeof bitmap &&
         bitmap.bmWidth > 0 && bitmap.bmHeight > 0 &&
-        labs((LONG)icon.xHotspot * 2 - bitmap.bmWidth) <= 2 &&
-        labs((LONG)icon.yHotspot * 2 - bitmap.bmHeight) <= 2;
+        labs((LONG)icon.xHotspot - (LONG)hot(design,0,bitmap.bmWidth)) <= 1 &&
+        labs((LONG)icon.yHotspot - (LONG)hot(design,1,bitmap.bmHeight)) <= 1;
     if (icon.hbmColor) DeleteObject(icon.hbmColor);
     if (icon.hbmMask) DeleteObject(icon.hbmMask);
     return ok;
@@ -194,7 +205,7 @@ static BOOL hasCenteredHotspot(HCURSOR cursor) {
 static void style(char next) {
     // A rejected change restores 'S' internally. A subsequent user request
     // for 'S' must still clear the warning in the control panel.
-    if (next == current) {
+    if (next == current && next!='U') {
         sendLine(current == 'S' ? "system\n" : "styled\n");
         return;
     }
@@ -211,7 +222,7 @@ static void style(char next) {
                 ok=FALSE; break;
             }
             replaced[i]=TRUE;
-            if (roles[i] == 32512 && !hasCenteredHotspot(LoadCursorW(NULL, MAKEINTRESOURCEW(roles[i])))) {
+            if (roles[i] == 32512 && !hasHotspot(LoadCursorW(NULL, MAKEINTRESOURCEW(roles[i])),next)) {
                 ok=FALSE;
                 break;
             }
@@ -224,7 +235,7 @@ static void style(char next) {
 
 static BOOL pump(void) {
     DWORD available, length;
-    char bytes[128];
+    char bytes[CURSOR_BYTES+128];
     if (InterlockedCompareExchange(&closed,0,0) ||
         !PeekNamedPipe(input, NULL, 0, NULL, &available, NULL)) return FALSE;
     if (available) {
@@ -232,6 +243,13 @@ static BOOL pump(void) {
         lastPing = GetTickCount64();
         for (DWORD i=0; i<length; i++) {
             char c=bytes[i];
+            // A style update can cross pipe reads. Its bytes are never commands.
+            if(custom_left){
+                custom[CURSOR_BYTES-custom_left]=(BYTE)c;
+                if(--custom_left==0)style(custom[0]<32&&custom[1]<32?'U':'S');
+                continue;
+            }
+            if(c=='U'){custom_left=CURSOR_BYTES;continue;}
             if (c=='Q') return FALSE;
             if (c=='A'||c=='X'||c=='S') style(c);
         }
@@ -239,7 +257,7 @@ static BOOL pump(void) {
     return GetTickCount64() - lastPing < 5000;
 }
 
-static LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+static LRESULT CALLBACK receiveMouse(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg==WM_INPUT) {
         RAWINPUT data;
         UINT n=sizeof data;
@@ -267,7 +285,7 @@ int run_mouse_worker(void) {
     queued=CreateEventW(NULL,FALSE,FALSE,NULL);
     if (!queued || !CreateThread(NULL,0,writer,NULL,0,NULL)) return 2;
     WNDCLASSW wc={0};
-    wc.hInstance=GetModuleHandleW(NULL); wc.lpfnWndProc=dispatch; wc.lpszClassName=L"Any2Cursor.Mouse";
+    wc.hInstance=GetModuleHandleW(NULL); wc.lpfnWndProc=receiveMouse; wc.lpszClassName=L"Any2Cursor.Mouse";
     if (!RegisterClassW(&wc)) return 3;
     HWND hwnd=CreateWindowExW(0,wc.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,NULL,wc.hInstance,NULL);
     if (!hwnd) return 4;

@@ -1,5 +1,9 @@
 // Feed with node tests/trace.mjs. No windowing backend is needed.
-use any2cursor::{player::Player, rules::signal};
+use any2cursor::{
+    player::Player,
+    prop::Reading,
+    rules::{signal, BUSY, HORIZONTAL, VOLUME, VOLUME_INIT},
+};
 use glam::DVec2;
 use serde_json::Value;
 use std::io::{self, BufRead};
@@ -35,7 +39,13 @@ fn main() {
         let t = v[0].as_f64().unwrap();
         for e in v[1].as_array().unwrap() {
             p.input(
-                signal(e[0].as_str().unwrap()).unwrap(),
+                match e[0].as_str().unwrap() {
+                    "busy" => BUSY,
+                    "volume" => VOLUME,
+                    "volumeInit" => VOLUME_INIT,
+                    "wheelX" => HORIZONTAL,
+                    key => signal(key).unwrap(),
+                },
                 t,
                 DVec2::new(e[1].as_f64().unwrap(), e[2].as_f64().unwrap()),
                 e.get(3).and_then(Value::as_u64).unwrap_or(0) as u8,
@@ -43,6 +53,11 @@ fn main() {
                 true,
             );
         }
+        p.prop = v[18].as_object().map(|q| Reading {
+            held: q["held"].as_bool().unwrap(),
+            speed: q["speed"].as_f64().unwrap(),
+            distance: q["distance"].as_f64().unwrap(),
+        });
         let pose = p.frame(t);
         let top = pose.top();
         frames += 1;
@@ -62,6 +77,20 @@ fn main() {
             || v[13] != top.mirror
             || !close(14, pose.base.elapsed)
             || !close(15, pose.base.rate)
+            || !close(17, top.elapsed)
+            || pose
+                .layers
+                .iter()
+                .enumerate()
+                .any(|(i, track)| match track {
+                    Some(t) => {
+                        v[16][i][0] != names[t.clip]
+                            || v[16][i][1]
+                                .as_f64()
+                                .is_none_or(|x| (x - t.elapsed).abs() > 1e-5)
+                    }
+                    None => !v[16][i].is_null(),
+                })
         {
             errors += 1;
             if errors <= 5 {

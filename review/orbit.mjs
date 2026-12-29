@@ -1,7 +1,7 @@
 // Angular displacement around the displayed model. History contains no complete cursor trace.
 export const orbitDefaults=Object.freeze({
   degrees:720,withinMs:2400,minRadius:.5,maxRadius:2,unit:'radius',
-  direction:'either',consistency:.8,maxGapMs:200,rearmMs:400
+  direction:'either',consistency:.8,maxGapMs:200,rearmMs:400,maxStep:90,allowButtons:false
 });
 const turn=2*Math.PI;
 const finitePoint=p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y);
@@ -39,7 +39,7 @@ export function createOrbitTracker(options){
     if(latched||playing){clear();return false;}
     const delta=previous?Math.atan2(previous.x*y-previous.y*x,previous.x*x+previous.y*y):0;
     previous={x,y,px:point.x,py:point.y};
-    if(Math.abs(delta)>Math.PI/2+1e-9)angles.length=0;
+    if(Math.abs(delta)>(config.maxStep+1e-7)*turn/360)angles.length=0;
     while(angles.length && now-angles[0].at>withinMs)angles.shift();
     if(!angles.length){
       angles.push({at:now,signed:0,travel:0});

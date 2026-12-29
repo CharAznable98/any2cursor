@@ -1,4 +1,4 @@
-import {signals,continuous,loops,priorityOf,defaults} from './events.mjs';
+import {events,signals,continuous,loops,priorityOf,defaults} from './events.mjs';
 import {compileScript} from './script.mjs';
 import {orbitConfig} from './orbit.mjs';
 import {contains} from './region.mjs';
@@ -28,32 +28,95 @@ export function checkBudget(work){
   }
 }
 
+// Same seeded xorshift32 and inclusive integer ranges as the native player.
+export function sampler(seed=0x9e3779b9){
+  let x=(seed>>>0)||1;
+  return n=>{
+    x^=x<<13;x^=x>>>17;x^=x<<5;
+    return Math.floor((x>>>0)*n/4294967296);
+  };
+}
+
+function schedule(spec,path,accept){
+  for(const key of ['afterMs','durationMs','repeatMs']){
+    const range=spec[key];
+    if(range&&range[0]>range[1])bad(path+'/'+key,'时间下界不能大于上界。');
+  }
+  if(spec.initialDurationMs&&!spec.durationMs||spec.defer&&spec.durationMs)
+    bad(path,'initialDurationMs 需要 durationMs，defer 只用于单次触发。');
+  const draw=([lo,hi],choose)=>lo+(hi===lo?0:choose(hi-lo+1));
+  let origin,next,end,offered=false,firstWidth=spec.initialDurationMs;
+  const repeat=(t,choose)=>spec.repeatMs?t+draw(spec.repeatMs,choose):Infinity;
+  if(spec.defer)accept.push((at,choose)=>{
+    if(offered&&at-origin>=next){offered=false;next=repeat(at-origin,choose);}
+  });
+  return f=>{
+    const elapsed=f.metrics[spec.clock],start=f.atMs-elapsed;
+    if(origin===undefined||Math.abs(start-origin)>1e-4){
+      if(origin!==undefined)firstWidth=undefined;
+      next=(origin===undefined?spec.initialMs:undefined)??draw(spec.afterMs,f.choose);
+      origin=start;end=-Infinity;
+    }
+    offered=false;
+    if(spec.blockedBy?.some(event=>f.events.has(event)))return OFF;
+    if(spec.blockedBy&&Number.isFinite(end)&&elapsed>=end){
+      next=elapsed+(next-end);
+      end=-Infinity;
+    }
+    if(elapsed>=next){
+      if(spec.defer){offered=true;return PULSE;}
+      end=next+(firstWidth??(spec.durationMs?draw(spec.durationMs,f.choose):0));
+      firstWidth=undefined;
+      next=repeat(Math.max(elapsed,end),f.choose);
+      if(!spec.durationMs){end=-Infinity;return PULSE;}
+      if(elapsed>=end)end=-Infinity;
+    }
+    return elapsed<end?LEVEL:OFF;
+  };
+}
+
 // A condition produces either a persistent level or an individual pulse. Children
 // are evaluated eagerly, so nested timers never depend on short-circuit ordering.
 export function compileProgram(work,history=new Map()){
   const needs=new Set(),orbitSpecs=new Map();
   const names=new Set();
+  if(work.motion?.drivers?.some(d=>d.source==='volume'))needs.add('volumeChanged');
   let nodes=0,usesRegions=false;
   const orbit=checkOrbit(work.recognition?.orbit,'/recognition/orbit');
   const observe=(kind,key)=>{
     if(kind==='event')needs.add(key);
     if(kind==='metric'&&key==='orbitDegrees')needs.add('fastOrbit');
+    if(kind==='metric'&&key==='volume')needs.add('volumeChanged');
+    if(kind==='metric'&&key==='quietMs')needs.add('typing');
     if(kind==='metric'&&key==='leftMs')needs.add('leftUp');
     if(kind==='metric'&&key==='rightMs')needs.add('rightUp');
     if(kind==='metric'&&key==='middleMs')needs.add('middleUp');
     if(kind==='pressed')needs.add(key+'Up');
   };
-  function build(c,path,watch,depth=0){
+  function build(c,path,watch,accept,depth=0){
     if(depth>8||++nodes>320)bad(path,'单个条件最多嵌套 8 层，整份作品最多使用 320 个条件节点。');
-    const child=(v,suffix)=>build(v,path+'/'+suffix,watch,depth+1);
+    const child=(v,suffix)=>build(v,path+'/'+suffix,watch,accept,depth+1);
     if(c.event){
       observe('event',c.event);
       const result=continuous.has(c.event)?LEVEL:PULSE;
       return f=>f.events.has(c.event)?result:OFF;
     }
+    if(c.schedule){
+      observe('metric',c.schedule.clock);
+      for(const event of c.schedule.blockedBy??[])observe('event',event);
+      return schedule(c.schedule,path+'/schedule',accept);
+    }
+    if(c.finished){
+      needs.add('animationEnd');
+      return f=>f.finished===c.finished?PULSE:OFF;
+    }
+    if(c.playing)return f=>f.playing.has(c.playing)?LEVEL:OFF;
     if(c.region){
       usesRegions=true;
-      return f=>contains(c.region,f.metrics.offsetX,f.metrics.offsetY,f.size)?LEVEL:OFF;
+      return f=>{
+        const offset=c.region.node?f.anchors?.[c.region.node]:{x:0,y:0};
+        return offset&&contains(c.region,f.metrics.offsetX-offset.x*f.size,f.metrics.offsetY-offset.y*f.size,f.size)?LEVEL:OFF;
+      };
     }
     if(c.metric){
       observe('metric',c.metric);
@@ -177,10 +240,14 @@ export function compileProgram(work,history=new Map()){
       if(rule.stride&&rule.play!=='loop')bad(path+'/stride','步频调节只适用于循环动作。');
       if(rule.play==='loop'&&isPulse(rule.when))bad(path+'/play','瞬时条件只能触发单次动作。循环请用持续条件。');
     }
-    const watch=[],reader=build(rule.when,path+'/when',watch);
-    if(rule.enabled===false)return;
+    const watch=[],accept=[],reader=build(rule.when,path+'/when',watch,accept);
     const priority=rule.priority??defaults.priority;
-    compiled.push({rule,reader,watch,priority,preset,loop:rule.play==='loop',high:false,last:history.get(rule.id)??-Infinity,allowed:false,retry:false});
+    const event=rule.when.event,lane=work.clipOptions?.[rule.clip]?.layer??0;
+    if(lane&&(rule.play==='loop'||rule.holdPosition||rule.facing))bad(path,'独立骨骼层只支持单次播放，位置和朝向由基础层决定。');
+    if(rule.enabled===false)return;
+    const implicit=event==='stop'?['motion']:event==='dragStart'?['release']:[];
+    compiled.push({rule,reader,watch,accept,priority,preset,lane,activePriority:rule.activePriority??priority,
+      cancelOn:rule.cancelOn??implicit,blockOrbit:rule.blockOrbit??(event==='fastOrbit'),loop:rule.play==='loop',high:false,last:history.get(rule.id)??-Infinity,allowed:false,retry:false});
   }
   for(const [index,rule] of (work.rules??[]).entries()){
     if(rule.enabled===false){
@@ -193,14 +260,16 @@ export function compileProgram(work,history=new Map()){
       for(const [key,value] of savedOrbits)orbitSpecs.set(key,value);
     }else add(rule,'/rules/'+index,false);
   }
-  for(const [id,clip] of Object.entries(work.events)){
+  for(const id of events){
+    const clip=work.events[id];
     if(!clip)continue;
     add({id,when:{event:id},clip,play:loops.has(id)?'loop':'once',priority:priorityOf(id),
-      cooldownMs:id==='fastOrbit'?work.recognition?.orbitCooldownMs:0},'/events/'+id,true);
+      cooldownMs:id==='fastOrbit'?work.recognition?.orbitCooldownMs:0,...work.eventOptions?.[id]},'/events/'+id,true);
   }
-  compiled.sort((a,b)=>b.priority-a.priority);
+  compiled.sort((a,b)=>b.priority-a.priority||(b.rule.order??0)-(a.rule.order??0));
+  compiled.forEach((item,index)=>item.rank=index);
   function evaluate(frame){
-    let best=null;
+    const best={playback:Array(5)};
     for(const item of compiled){
       const value=item.reader(frame);
       const entered=value===PULSE||(value===LEVEL&&(!item.high||item.retry));
@@ -208,8 +277,18 @@ export function compileProgram(work,history=new Map()){
       item.high=value===LEVEL;
       if(!value){item.allowed=false;continue;}
       if(entered)item.allowed=frame.atMs-item.last>=(item.rule.cooldownMs??0);
-      if(!item.allowed||(!entered&&!item.loop)||best)continue;
-      best={item,entered,persistent:value===LEVEL};
+      const retry=entered&&value===LEVEL&&item.rule.retry==='whileTrue';
+      if(!item.allowed||(!entered&&!item.loop)){item.retry=retry;continue;}
+      if(!item.rule.clip){
+        if(best.transition)item.retry=retry;
+        else best.transition=item;
+      }else if(best.playback[item.lane]){
+        // A waiting loop still owes its first entry (state change, choice).
+        if(entered&&value===LEVEL){
+          if(item.rule.retry==='drop')item.allowed=false;
+          else item.retry=item.loop||retry;
+        }
+      }else best.playback[item.lane]={item,entered,persistent:value===LEVEL};
     }
     return best;
   }
@@ -227,7 +306,7 @@ export function compileProgram(work,history=new Map()){
 // semantic validation.
 export function isPulse(c){
   if(c.event)return !continuous.has(c.event);
-  if(c.orbit||c.count||c.sequence)return true;
+  if(c.orbit||c.count||c.sequence||c.finished||c.schedule&&!c.schedule.durationMs)return true;
   if(c.script!==undefined){
     // The compiler below supplies the full field path for invalid source.
     try{return compileScript(c.script).pulseOnly;}catch{return false;}

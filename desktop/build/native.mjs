@@ -50,7 +50,7 @@ for(const target of list){
       lib,'-Wl,-dead_strip','-o',output];
     if(process.platform==='darwin'&&!process.env.ZIG){
       run('xcrun',['clang','-arch',arch==='x64'?'x86_64':'arm64','-mmacosx-version-min=13.0',
-        ...['AppKit','Foundation','CoreGraphics','Carbon','ServiceManagement','QuartzCore','Metal']
+        ...['AppKit','Foundation','CoreGraphics','CoreAudio','Carbon','ServiceManagement','QuartzCore','Metal']
           .flatMap(v=>['-framework',v]),...apple]);
     }else{
       run(zig,['cc','-target',cpu+'-macos.13.0-none','-DA2C_CROSS','-Wl,-headerpad,0x1000',

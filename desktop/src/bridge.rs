@@ -135,6 +135,11 @@ extern "C" fn a2c_message(text: *const c_char) {
         match kind {
             "tray" => match data {
                 "guide" if a.stage.is_some() => a.action(Action::Page(Page::Guide)),
+                "prop" if !a.lib.index.prefs.paused => {
+                    if let Some(s) = &mut a.stage {
+                        s.toggle_prop()
+                    }
+                }
                 "pause" => a.action(Action::Pause),
                 "restore" => a.action(Action::Restore),
                 "quit" => a.action(Action::Quit),
@@ -289,6 +294,17 @@ extern "C" fn a2c_paint(ctx: *mut c_void, dirty: Rect) {
     })
 }
 
+#[derive(Default)]
+#[repr(C)]
+struct PropDraw {
+    x: i32,
+    y: i32,
+    side: i32,
+    pixels: i32,
+    interactive: bool,
+    changed: bool,
+    data: *const u8,
+}
 #[repr(C)]
 struct Tick {
     x: i32,
@@ -297,6 +313,7 @@ struct Tick {
     rest: bool,
     draw: bool,
     hz: u8,
+    prop: PropDraw,
 }
 #[no_mangle]
 extern "C" fn a2c_tick(now: f64, packet: *const c_char, out: *mut Tick) -> bool {
@@ -306,6 +323,11 @@ extern "C" fn a2c_tick(now: f64, packet: *const c_char, out: *mut Tick) -> bool 
             return false;
         };
         let batch = string(packet);
+        if s.covered() && d.app.page == Page::Guide {
+            if let Some(preview) = &mut d.app.preview {
+                preview.system_input(now, &batch)
+            }
+        }
         let frame = s.tick(
             &d.app.screens,
             &d.app.lib.index.prefs,
@@ -323,6 +345,22 @@ extern "C" fn a2c_tick(now: f64, packet: *const c_char, out: *mut Tick) -> bool 
         if let Some(w) = f.audio.take() {
             unsafe { play_audio(w.as_ptr(), w.len()) }
         }
+        // The native adapter copies these pixels synchronously, before any
+        // callback can change the current work or ask for another frame.
+        let density = if cfg!(target_os = "macos") { 2 } else { 1 };
+        let prop = s
+            .prop
+            .surface(&s.asset, density)
+            .map(|v| PropDraw {
+                x: v.x,
+                y: v.y,
+                side: v.side,
+                pixels: v.pixels as i32,
+                interactive: v.interactive,
+                changed: v.changed,
+                data: v.bgra.as_ptr(),
+            })
+            .unwrap_or_default();
         let b = f.bounds;
         unsafe {
             out.write(Tick {
@@ -332,8 +370,10 @@ extern "C" fn a2c_tick(now: f64, packet: *const c_char, out: *mut Tick) -> bool 
                 rest: f.rest,
                 draw: f.draw,
                 hz: d.app.lib.index.prefs.fps.max(60),
+                prop,
             })
         }
+        d.app.update_pointer(f.pose);
         d.frame = Some(f);
         true
     })

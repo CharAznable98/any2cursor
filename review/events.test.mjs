@@ -20,11 +20,11 @@ function tap(p,t,x=0,y=0){
 }
 
 test('all event keys in the runtime match the strict schema, and only idle is mandatory',()=>{
-  assert.equal(events.length,21);
+  assert.equal(events.length,31);
   assert.deepEqual(events,Object.keys(schema.properties.events.properties));
   assert.deepEqual(events,groups.flatMap(g=>Object.keys(g.items)));
   assert.deepEqual(schema.properties.events.required,['idle']);
-  assert.deepEqual([...loops],['idle','move','inactive','drag']);
+  assert.deepEqual([...loops],['idle','move','inactive','drag','systemBusy']);
   assert.ok(validate({...original,events:bindings(events)}));
   assert.ok(!validate({...original,spec:'a2c/0.4',events:bindings(events)}));
   assert.throws(()=>checkWork({...original,events:{idle:'idle',drag:'Oops'}},names,validate),
@@ -42,7 +42,8 @@ test('0.2 loads without mutating it or opting into new event names',()=>{
   p.input('middleDown',20);p.input('middleUp',30);
   assert.equal(p.tick(199).event,'leftDown');
   assert.equal(p.tick(200).event,'idle');
-  assert.equal(p.tick(6500).event,'inactive');
+  assert.equal(p.tick(6500).event,'idle'); // Middle up is activity even with no binding.
+  assert.equal(p.tick(6530).event,'inactive');
 });
 for(const key of ['left','right','middle'])test(key+' down and up act independently, unmatched up is ignored',()=>{
   const p=player(key+'Down',key+'Up');

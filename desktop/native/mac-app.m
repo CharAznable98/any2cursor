@@ -31,7 +31,7 @@ NSView *actorView;
 static NSString *resources;
 static NSTimer *timer,*watch;
 static NSStatusItem *tray;
-static NSMenuItem *guideItem,*pauseItem,*restoreItem;
+static NSMenuItem *guideItem,*pauseItem,*restoreItem,*propItem;
 static NSRect box;
 static double top;
 BOOL dialog;
@@ -157,14 +157,15 @@ void displays(char *out,size_t capacity){
     NSArray *screens=[NSScreen screens];
     size_t pos=1;
     out[0]='[';
-    for(NSUInteger i=0;i<[screens count]&&pos+192<capacity;i++){
+    for(NSUInteger i=0;i<[screens count]&&pos+320<capacity;i++){
         NSScreen *screen=[screens objectAtIndex:i];
-        NSRect f=[screen frame];
+        NSRect f=[screen frame],w=[screen visibleFrame];
         if(!i)top=f.origin.y+f.size.height;
         NSUInteger key=[[[screen deviceDescription] objectForKey:@"NSScreenNumber"] unsignedIntegerValue];
         int n=snprintf(out+pos,capacity-pos,
-            "%s{\"id\":%lu,\"x\":%.0f,\"y\":%.0f,\"width\":%.0f,\"height\":%.0f,\"scale\":1}",
-            i?",":"",(unsigned long)key,f.origin.x,top-f.origin.y-f.size.height,f.size.width,f.size.height);
+            "%s{\"id\":%lu,\"x\":%.0f,\"y\":%.0f,\"width\":%.0f,\"height\":%.0f,\"scale\":1,\"work\":[%.0f,%.0f,%.0f,%.0f]}",
+            i?",":"",(unsigned long)key,f.origin.x,top-f.origin.y-f.size.height,f.size.width,f.size.height,
+            w.origin.x,top-w.origin.y-w.size.height,w.origin.x+w.size.width,top-w.origin.y);
         if(n>0)pos+=(size_t)n;
     }
     strcpy(out+pos,"]");
@@ -229,7 +230,49 @@ static void place_panel(double width,double height){
     [panel setContentSize:NSMakeSize(width,height)];[panel center];
 }
 void quit_app(void){[app terminate:nil];}
-void menu_state(bool loaded,bool paused,bool styled){
+
+void show_prop(const struct PropDraw *p){
+    static NSPanel *win;
+    static NSImageView *view;
+    static int left,upper;
+    if(!p){
+        if(win){
+            [win orderOut:nil];[win close];[win release];[view release];
+            view=nil;win=nil;
+        }
+        return;
+    }
+    NSRect frame=NSMakeRect(p->x,top-p->y-p->side,p->side,p->side);
+    BOOL first=!win;
+    if(first){
+        win=[[Overlay alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        if(!win)return;
+        [win setReleasedWhenClosed:NO];[win setHidesOnDeactivate:NO];[win setCanHide:NO];
+        [win setHasShadow:NO];[win setOpaque:NO];[win setBackgroundColor:[NSColor clearColor]];
+        [win setLevel:27];
+        [win setCollectionBehavior:NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorStationary|
+            NSWindowCollectionBehaviorIgnoresCycle|NSWindowCollectionBehaviorFullScreenAuxiliary];
+        view=[[NSImageView alloc] initWithFrame:NSMakeRect(0,0,p->side,p->side)];
+        [win setContentView:view];
+    }
+    if(first||p->changed){
+        NSImage *img=surface_image(p->data,p->pixels,p->side);
+        [view setImage:img];[img release];
+    }
+    if(first||p->x!=left||p->y!=upper||p->changed){
+        [win setFrame:frame display:NO];
+        left=p->x;upper=p->y;
+    }
+    [win setIgnoresMouseEvents:!p->interactive];
+    if(first)[win orderFrontRegardless];
+}
+
+
+void menu_state(bool loaded,bool paused,bool styled,const char *prop){
+    [propItem setHidden:!loaded||!prop||!*prop];
+    [propItem setEnabled:loaded&&!paused];
+    if(prop&&*prop)[propItem setTitle:[@"扔出或收起" stringByAppendingString:[NSString stringWithUTF8String:prop]]];
     [guideItem setEnabled:loaded];[pauseItem setEnabled:loaded];
     [pauseItem setTitle:paused?@"继续显示角色":@"暂停桌面角色"];
     [restoreItem setEnabled:loaded&&styled];
@@ -261,12 +304,13 @@ static void menus(void){
     [menu setAutoenablesItems:NO];
     item(menu,@"打开控制面板",@selector(open:));
     guideItem=item(menu,@"互动预览…",@selector(guide:));
+    propItem=item(menu,@"桌面道具",@selector(prop:));
     [menu addItem:[NSMenuItem separatorItem]];
     pauseItem=item(menu,@"暂停桌面角色",@selector(pause:));
     restoreItem=item(menu,@"恢复系统光标",@selector(restore:));
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItemWithTitle:@"退出 Any2Cursor" action:@selector(terminate:) keyEquivalent:@"q"];
-    menu_state(false,false,false);
+    menu_state(false,false,false,NULL);
     [tray setMenu:menu];
     [menu release];[standard release];[edit release];[bar release];
 }
@@ -312,6 +356,8 @@ static void fatal(void){
         fatal();return;
     }
     NSNotificationCenter *center=[[NSWorkspace sharedWorkspace] notificationCenter];
+    [center addObserver:self selector:@selector(willLaunch:) name:NSWorkspaceWillLaunchApplicationNotification object:nil];
+    [center addObserver:self selector:@selector(didLaunch:) name:NSWorkspaceDidLaunchApplicationNotification object:nil];
     [center addObserver:self selector:@selector(sleep:) name:@"NSWorkspaceWillSleepNotification" object:nil];
     [center addObserver:self selector:@selector(wake:) name:@"NSWorkspaceDidWakeNotification" object:nil];
     [center addObserver:self selector:@selector(resign:) name:@"NSWorkspaceSessionDidResignActiveNotification" object:nil];
@@ -334,9 +380,12 @@ static void fatal(void){
 }
 - (void)watch:(id)sender {(void)sender;refresh_context();}
 - (void)open:(id)sender {(void)sender;show();}
+- (void)prop:(id)sender {(void)sender;send_text(PANEL,"tray prop");dispatch();}
 - (void)guide:(id)sender {(void)sender;show();send_text(PANEL,"tray guide");dispatch();}
 - (void)pause:(id)sender {(void)sender;send_text(PANEL,"tray pause");dispatch();}
 - (void)restore:(id)sender {(void)sender;send_text(PANEL,"tray restore");dispatch();}
+- (void)willLaunch:(id)notice {(void)notice;observe_launch(true);}
+- (void)didLaunch:(id)notice {(void)notice;observe_launch(false);}
 - (void)sleep:(id)notice {(void)notice;sleep_flag(1,YES);}
 - (void)wake:(id)notice {(void)notice;sleep_flag(1,NO);}
 - (void)resign:(id)notice {(void)notice;sleep_flag(2,YES);}

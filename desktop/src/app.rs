@@ -37,6 +37,7 @@ pub enum Action {
     Revert,
     Play(usize),
     Restart,
+    PreviewRange,
     Front,
     Set(&'static str, V),
     Choose(&'static str),
@@ -103,6 +104,7 @@ pub struct App {
     job: Option<Receiver<Result<Loaded>>>,
     preview_queue: Option<crate::preview::Queue>,
     preview_due: f64,
+    cursor_clip: Option<usize>,
 }
 impl App {
     pub fn new(path: PathBuf, screens: Vec<Screen>, now: f64) -> Self {
@@ -133,6 +135,7 @@ impl App {
             pending: None,
             job: None,
             preview_due: f64::NEG_INFINITY,
+            cursor_clip: None,
         };
         match loaded {
             Ok(Some(a)) => s.activate(a),
@@ -160,21 +163,48 @@ impl App {
         self.error = true;
         self.dirty = true
     }
+    pub fn update_pointer(&mut self, pose: crate::player::Pose) {
+        if self.lib.index.prefs.pointer != "work" {
+            return;
+        }
+        let Some(stage) = &self.stage else { return };
+        let asset = &stage.asset;
+        let next = std::iter::once(pose.base)
+            .chain(pose.overlay)
+            .chain(pose.layers.into_iter().flatten())
+            .rev()
+            .find(|t| {
+                asset.work()["clipOptions"][&asset.model.names[t.clip]]
+                    .get("cursor")
+                    .is_some()
+            })
+            .map(|t| t.clip);
+        if self.cursor_clip != next {
+            self.cursor_clip = next;
+            self.send_config(true);
+        }
+    }
     pub fn configure(&mut self) {
+        self.send_config(false);
+    }
+    fn send_config(&mut self, style_only: bool) {
         let p = &self.lib.index.prefs;
-        let cursor = self
-            .stage
-            .as_ref()
-            .map_or("system", |s| p.cursor(s.asset.work()));
-        let code = match cursor {
-            "crosshair" => 2,
-            "amber" => 1,
-            _ => 0,
-        };
+        let (code, data) = self.stage.as_ref().map_or_else(Default::default, |s| {
+            s.asset.cursor_config(p, self.cursor_clip)
+        });
         let flags = (self.stage.is_some() as i32) | ((p.paused as i32) << 1) | (code << 2);
         self.effects.push_back(Effect {
-            a: p.flags() as i32,
+            a: i32::from(p.flags())
+                | (i32::from(style_only) << 10)
+                | self.stage.as_ref().map_or(0, |s| s.asset.native_flags()),
+            data,
             b: flags,
+            title: self
+                .stage
+                .as_ref()
+                .and_then(|s| s.asset.work()["prop"]["label"].as_str())
+                .unwrap_or_default()
+                .into(),
             text: p.excluded.join("|"),
             ..Effect::new(1)
         });
@@ -185,6 +215,7 @@ impl App {
     }
     fn activate(&mut self, a: Asset) {
         self.reset_device = true;
+        self.cursor_clip = None;
         self.stage = Some(Stage::new(a));
         self.prefs = self.lib.index.prefs.clone();
         self.page(Page::Home);
@@ -222,7 +253,12 @@ impl App {
         if let (Some(area), Some(stage)) = (area, &self.stage) {
             let a = &stage.asset;
             if self.preview.as_ref().is_none_or(|p| p.area != area) {
-                self.preview = Preview::new(a, self.now, area).ok();
+                self.preview = if self.page == Page::Guide {
+                    Preview::playfield(a, self.now, area, f64::from(self.prefs.size), false)
+                } else {
+                    Preview::new(a, self.now, area)
+                }
+                .ok();
                 self.preview_due = f64::NEG_INFINITY;
             }
             if let Some(p) = &mut self.preview {
@@ -545,6 +581,18 @@ impl App {
                 }
             }
             Front => self.turn_preview(None),
+            PreviewRange => {
+                if let Some(p) = &self.preview {
+                    self.preview = Some(Preview::playfield(
+                        self.asset()?,
+                        self.now,
+                        p.area,
+                        p.size,
+                        p.scale == 1.,
+                    )?);
+                    self.preview_due = f64::NEG_INFINITY;
+                }
+            }
             Restart => {
                 if let Some(p) = &mut self.preview {
                     p.restart(self.now);

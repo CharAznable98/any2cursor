@@ -7,20 +7,22 @@ export type Position =
 
 export type Button = 'left' | 'right' | 'middle'
 export type ButtonEdge = `${Button}${'Down' | 'Up'}`
-export type Loop = 'idle' | 'move' | 'inactive' | 'drag'
+export type Loop = 'idle' | 'move' | 'inactive' | 'drag' | 'systemBusy'
 export type Trigger =
   | ButtonEdge | 'stop' | 'wake' | 'wheel' | 'wheelUp' | 'wheelDown'
-  | 'fastOrbit' | 'leftClick' | 'leftDoubleClick' | 'leftLongPress' | 'dragStart' | 'dragEnd'
+  | 'fastOrbit' | `${Button}${'Click' | 'DoubleClick' | 'LongPress'}` | 'dragStart' | 'dragEnd'
+  | 'volumeChanged' | 'typing' | 'animationEnd'
 export type EventName = Loop | Trigger
 export type Signal = EventName | 'motion' | 'scroll' | 'chasing' | 'freeChase'
-  | 'gentleShake' | 'strongShake' | 'scrolling'
+  | 'gentleShake' | 'strongShake' | 'scrolling' | 'scrollFrame' | 'frame' | 'propPresent' | 'propHeld'
 export type Mappings = { idle: string } & Partial<Record<Exclude<EventName, 'idle'>, string>>
 export type Metric =
   | 'speed' | 'acceleration' | 'direction' | 'turnAngle' | 'distance' | 'radiusRatio'
   | 'chaseLag' | 'chaseTravel' | 'actorSpeed'
   | 'offsetX' | 'offsetY' | 'x' | 'y' | 'dx' | 'dy' | 'velocityX' | 'velocityY'
   | 'idleMs' | 'stillMs' | 'movingMs' | 'chasingMs' | 'leftMs' | 'rightMs'
-  | 'middleMs' | 'stateMs' | 'orbitDegrees' | 'wheelY'
+  | 'middleMs' | 'stateMs' | 'orbitDegrees' | 'wheelY' | 'wheelX' | 'volume' | 'quietMs' | 'timeMs' | 'clipMs' | 'propSpeed' | 'propDistance'
+  | 'beforeMoveDistance' | 'beforeMoveRadiusRatio'
 
 export type Orbit = {
   degrees?: number
@@ -32,6 +34,8 @@ export type Orbit = {
   consistency?: number
   maxGapMs?: number
   rearmMs?: number
+  maxStep?: number
+  allowButtons?: boolean
 }
 export type Recognition = {
   stopAfterMs?: number
@@ -40,10 +44,32 @@ export type Recognition = {
   doubleClickMs?: number
   longPressMs?: number
   dragDistance?: number
+  dragButton?: Button
+  dragClock?: 'input' | 'frame'
+  dragThreshold?: 'atLeast' | 'above'
+  dragMode?: 'auto' | 'always'
+  idleResetOn?: ('motion' | 'press' | 'release' | 'wheel')[]
+  idleDistance?: number
+  idleClock?: 'input' | 'frame'
+  inactiveBlockedBy?: Button[]
+  doubleClickDistance?: number
+  entryPriorityUntil?: 'event' | 'frame'
+  singleClick?: 'wait' | 'immediate'
+  wheelMode?: 'direction' | 'both'
+  dragCancelPriority?: number
+  releaseMode?: 'gesture' | 'both'
+  clickPosition?: 'press' | 'release'
+  wheelAxis?: 'x' | 'y' | 'both'
+  wheelUnits?: 'steps' | 'legacy'
+  busyTimeoutMs?: number
+  busyReleaseMs?: number
+  volumeThreshold?: number
   wheelGapMs?: number
   orbit?: Orbit
   orbitCooldownMs?: number
   shake?: {
+    clock?: 'input' | 'frame'
+    blockedBy?: Button[]
     axis?: 'x' | 'y'
     distance?: number
     strokeMs?: number
@@ -55,8 +81,22 @@ export type Recognition = {
 }
 /** Reference square from top left (0,0) to bottom right (1,1).
  * x/y denote the centre, width/height the full extent of the shape. */
-export type Region = Readonly<{shape: 'rect' | 'ellipse'; x: number; y: number; width: number; height: number}>
+export type Region = Readonly<{node?: string; shape: 'rect' | 'ellipse'; x: number; y: number; width: number; height: number}>
+export type Interval = [number, number]
+export type Schedule = {
+  clock: 'idleMs' | 'quietMs' | 'timeMs' | 'stateMs'
+  afterMs: Interval
+  initialMs?: number
+  repeatMs?: Interval
+  blockedBy?: Array<Loop | 'chasing' | 'freeChase' | 'scrolling' | 'scrollFrame' | 'propPresent' | 'propHeld'>
+} & (
+  | {durationMs: Interval; initialDurationMs?: number; defer?: false}
+  | {durationMs?: never; initialDurationMs?: never; defer?: boolean}
+)
 export type Condition =
+  | { schedule: Schedule }
+  | { playing: string }
+  | { finished: string }
   | { region: Region }
   | { event: Signal }
   | { metric: Metric; op: '>=' | '>' | '<=' | '<' | '==' | '!='; value: number }
@@ -71,44 +111,78 @@ export type Condition =
   | { orbit: Orbit }
   | { script: string }
 
+export type WorkCursor = string | {file: string; hotspot?: [number, number]}
+export type Sound = {overlap?: boolean; delayMs?: number; gain?: number; cooldownMs?: number} & (
+  | {file: string}
+  | {notes: number[]; noteMs: number; wave?: 'sine' | 'triangle'}
+)
 export type ClipOptions = {
+  previewOnly?: boolean
+  cursor?: WorkCursor
+  layer?: 1 | 2 | 3 | 4
+  interruptDistance?: number
   /** Short instruction shown on this work's interaction card. */
   hint?: string
   /** Applies when this clip plays once. Each root includes child joints. */
   interrupt?: 'input' | 'move' | 'chase'
   bones?: string[]
-  sound?: {notes: number[]; noteMs: number; delayMs?: number; gain?: number; wave?: 'sine' | 'triangle'}
+  nodes?: string[]
+  sound?: Sound
 }
 export type Stride = {
-  length: number; minRate: number; maxRate: number
+  /** Rate bounds are required unless a shared gait owns the cadence. */
+  length: number; minRate?: number; maxRate?: number
   /** Distances in body lengths, thresholds in body lengths per second. */
   walk?: {clip: string; length: number; runAt: number; walkAt: number}
 }
-export type Rule = {
+export type Policy = {
+  priority?: number
+  activePriority?: number
+  order?: number
+  retry?: 'active' | 'whileTrue' | 'drop'
+  cooldownMs?: number
+  rest?: boolean
+  blockOrbit?: boolean
+  cancelOn?: ('input' | 'motion' | 'chase' | 'dragStart' | 'release')[]
+  restart?: 'always' | 'finish' | 'higher'
+  setState?: string
+  facing?: 'pointer' | 'heading' | 'front' | 'mirror'
+}
+export type Rule = Policy & {
   id: string
   enabled?: boolean
   when: Condition
-  priority?: number
-  cooldownMs?: number
+  cancelClips?: string[]
 } & (
-  | ({ clip: string; setState?: string; facing?: 'pointer' | 'heading' | 'mirror' } & (
+  | ({ clip: string; choices?: string[] } & (
       | { play?: 'once'; holdPosition?: boolean; stride?: never }
       | { play: 'loop'; holdPosition?: false; stride?: Stride }
     ))
-  | { clip?: never; play?: 'once'; setState: string; stride?: never }
+  | ({ clip?: never; play?: 'once'; stride?: never; choices?: never; facing?: never } & ({setState: string} | {cancelClips: string[]}))
 )
+export type Yaw = number | { left: number; right: number }
 export type FollowMotion = {
   target?: 'radius' | 'trail'
+  speedMode?: 'limit' | 'response'
+  pointerYaw?: number
+  turnPath?: 'shortest' | 'front'
+  reverseAngle?: number
+  reverseTarget?: number
+  reverseMid?: number
   response?: number
   damping?: number
   dragGain?: number
-  leash?: number
+  leash?: number | { length: number; referenceSize: number }
+  snapDistance?: number
+  leashTolerance?: number
   depth?: number
   projection?: number
   offsetY?: number
   initialYaw?: number
-  restYaw?: number
+  restYaw?: Yaw
   restTolerance?: number
+  restClock?: 'input' | 'frame'
+  lockRadiusClock?: 'input' | 'frame'
   restAfterMs?: number
   turnRate?: number
   turnResponse?: number
@@ -116,19 +190,33 @@ export type FollowMotion = {
   lagAt?: number
 }
 export type ClipMotion = {
-  clock?: 'time' | 'stride' | 'wheel' | 'step'
+  clock?: 'time' | 'stride' | 'wheel' | 'step' | 'frame'
   holdAtMs?: number
+  holdButton?: Button | 'trigger' | 'any'
+  loopFromMs?: number
+  reenterMs?: number
+  overlayMs?: number
   blendMs?: number
   lockRadius?: number
-  entryYaw?: number
+  entryYaw?: Yaw
   wheelBase?: number
   wheelGain?: number
   wheelLimit?: number
   springGain?: number
+  reflectX?: {nodes: string[]; side: 'left' | 'right'}
+  exitShrink?: {nodes: string[]; response: number}
   strideSync?: { nodes: string[]; periodMs: number; untilMs?: number }
 }
 export type MotionChannels = {nodes: string[]; clips?: string[]}
+/** First matching transition supplies a velocity change in local units per second. */
+export type MotionImpulse = {
+  from?: string[]
+  to?: string[]
+} & ({rotate?: MotionVector; translate?: MotionVector; scale?: MotionVector})
+  & ({rotate: MotionVector} | {translate: MotionVector} | {scale: MotionVector})
 export type MotionSpring = MotionChannels & {
+  impulses?: MotionImpulse[]
+  scaleRange?: [number, number]
   response: number
   damping: number
   limit?: number
@@ -137,7 +225,9 @@ export type MotionSpring = MotionChannels & {
 export type MotionVector = [number, number, number]
 export type MotionDriver = MotionChannels & {
   source: 'turn' | 'acceleration' | 'push' | 'brake' | 'speed' | 'view'
-    | 'side' | 'lookX' | 'lookY' | 'wave' | 'stride' | 'constant'
+    | 'side' | 'screenYaw' | 'lookX' | 'lookY' | 'wave' | 'stride' | 'constant' | 'volume'
+  /** side only. Compare the horizontal heading sin(yaw) to this value. */
+  threshold?: number
   gain?: number
   frequency?: number
   phase?: number
@@ -147,25 +237,38 @@ export type MotionDriver = MotionChannels & {
 } & ({rotate: MotionVector} | {translate: MotionVector} | {scale: MotionVector})
 /** Optional work-defined motion. Angles in degrees, turnRate in rad/s. */
 export type WorkMotion = {
+  context?: {menuScale?: number; menuResponse?: number; fadeResponse?: number; menuOpacity?: number; typingOpacity?: number}
+  feedback?: {turnResponse?: number; accelerationResponse?: number; accelerationLimit?: number}
+  transition?: {blendMs?: number; restartMs?: number; overlayMs?: number; strideMs?: number; mixRun?: number; mixWalk?: number}
   follow?: FollowMotion
   view?: {center?: MotionVector; size?: number; tilt?: number}
-  gait?: {rule: string; minHz: number; maxHz: number; runMinHz: number; runMaxHz: number}
+  gait?: {rule: string; useRateLimits?: boolean; minHz: number; maxHz: number; runMinHz: number; runMaxHz: number}
   clips?: Record<string, ClipMotion>
   springs?: MotionSpring[]
   drivers?: MotionDriver[]
 }
+export type WorkProp = {
+  label: string; file: string; backdrop?: string; size: number; radius: number
+  grabButton?: 'left' | 'right' | 'middle'; dismissButton?: 'left' | 'right' | 'middle'
+  launchX?: [number,number]; launchY?: [number,number]; spinFactor?: number
+  damping?: number; bounce?: number; stopSpeed?: number; dragGain?: number; maxSpeed?: number
+  hitMargin?: number; hitSpeed?: number; hitGain?: number; hitLimit?: number; hitBias?: number
+}
+export type PropReading = Readonly<{held: boolean; speed: number; distance: number}>
 export type Work = {
   title: string
   model: 'model.glb'
   position: Position
   events: Mappings
+  eventOptions?: Partial<Record<EventName, Policy>>
   clipLabels?: Record<string, string>
   clipOptions?: Record<string, ClipOptions>
   recognition?: Recognition
+  prop?: WorkProp
   motion?: WorkMotion
   initialState?: string
   rules?: Rule[]
-  cursor?: string
+  cursor?: WorkCursor
 }
 export type Issue = Readonly<{
   code: 'SPEC' | 'SCHEMA' | 'RULE' | 'LIMIT' | 'RESOURCE' | 'GLTF' | 'CLIP' | 'INPUT' | 'RENDER' | 'STYLE'
@@ -189,6 +292,9 @@ export type Playback = Readonly<{
   partner?: string // Companion gait sharing the same contact phase
   partnerWeight?: number // 0..1, used to match actual cycle length
   bones?: string[]
+  nodes?: string[]
+  layers?: (Playback | undefined)[]
+  faceFront?: boolean
   underlay?: Playback // Continuous animation below the one-shot
   holdPosition?: boolean
   facePointer?: boolean
@@ -212,10 +318,14 @@ export type Diagnostics = Readonly<{
   rules: readonly RuleStatus[]
 }>
 /** Optional reference size in DIP for regions, follow distance and stride. Defaults to twice the orbit radius. */
-export type Target = Readonly<{ center: Point; radius: number; size?: number }>
+export type Anchors = Readonly<Record<string, Point>> // Node offsets from centre divided by reference size, Y down.
+export type Target = Readonly<{ center: Point; radius: number; size?: number; anchors?: Anchors }>
 export type PlayerSample = Readonly<{
+  prop?: PropReading | null
   point?: Point
   wheelY?: number
+  wheelX?: number
+  value?: number
   buttons?: number
   // Explicitly pass null for an attached model or a pointer on another screen.
   target?: Target | null
@@ -239,17 +349,22 @@ export type Display = Readonly<{ id: string; width: number; height: number }>
 export type Input = Readonly<{
   seq: number
   atMs: number
+} & (
+  | { type: 'typing' }
+  | { type: 'busy' | 'volume' | 'volumeInit'; value: number }
+  | ({
   display: Display
   point: Point
   buttons?: number
 } & (
   | { type: 'motion' | ButtonEdge | 'cancel' }
   | { type: 'wheel'; wheelY: number }
-)>
+  | { type: 'wheelX'; wheelX: number }
+)))>
 export type ScreenFrame = Readonly<{ display: Display; center: Point; playback: Playback; yaw: number }>
 export interface DesktopSession {
   accept(event: Input): void
-  frame(atMs: number): ScreenFrame
+  frame(atMs: number, anchors?: Anchors, prop?: PropReading | null): ScreenFrame
   inspect(): Diagnostics
   relocate(display: Display, atMs: number): void
   reset(atMs: number): void
@@ -262,9 +377,9 @@ export declare const metricNames: readonly Metric[]
 export declare function parseManifest(bytes: Uint8Array): unknown
 export declare function serializeManifest(work: Work): string
 export declare function bindWork(source: unknown, names: readonly string[]): Work
-export declare function createPlayer(work: unknown, durations: ReadonlyMap<string, number>, startMs?: number): EventPlayer
+export declare function createPlayer(work: unknown, durations: ReadonlyMap<string, number>, startMs?: number, seed?: number): EventPlayer
 export declare function createSession(work: unknown, durations: ReadonlyMap<string, number>,
-  display: Display, radius: number, startMs?: number, origin?: Point): DesktopSession
+  display: Display, radius: number, startMs?: number, origin?: Point, seed?: number): DesktopSession
 export declare function step(position: Position, previous: Point, pointer: Point,
   viewport: Pick<Display, 'width' | 'height'>, dtMs: number, size?: number): Point
 export declare function followDistance(position: Extract<Position, {mode: 'follow'}>, size?: number): number
@@ -287,6 +402,6 @@ export interface Surface {
   dispose(): void
 }
 export interface CursorStyle {
-  apply(preset: string): Promise<Result<void>>
+  apply(preset: WorkCursor): Promise<Result<void>>
   restore(): Promise<Result<void>>
 }

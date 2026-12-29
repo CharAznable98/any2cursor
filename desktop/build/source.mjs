@@ -12,7 +12,9 @@ import {randomUUID} from 'node:crypto';
 const project=resolve(root,'..');
 const files=['LICENSE','BUILD.md','spec/manifest.schema.json','spec/ports.ts',
   'desktop/package-lock.json','desktop/Cargo.toml','desktop/Cargo.lock','desktop/.gitignore','desktop/README.md',
-  'desktop/tests/import.rs','desktop/tests/shell.c','desktop/tests/build.test.mjs','desktop/tests/windows-cursor.c'];
+  'desktop/src/media.rs','desktop/src/schedule.rs','desktop/src/prop.rs',
+  'desktop/examples/support/inspect.rs','desktop/examples/support/trace.rs',
+  'desktop/tests/import.rs','desktop/tests/configuration.rs','desktop/tests/shell.c','desktop/tests/build.test.mjs','desktop/tests/windows-cursor.c'];
 // In a checkout exclude untracked experiments even when they look like source.
 // An extracted source bundle remains buildable without Git.
 const tracked=existsSync(join(project,'.git'))?
@@ -21,7 +23,7 @@ for(const sub of ['assets','build','native','src','examples']){
   const entries=await readdir(join(root,sub),{withFileTypes:true});
   for(const entry of entries.sort((a,b)=>a.name.localeCompare(b.name,'en'))){
     const file='desktop/'+sub+'/'+entry.name;
-    if(!entry.isFile()||entry.name.startsWith('.')||(tracked&&!tracked.has(file)))continue;
+    if(files.includes(file)||!entry.isFile()||entry.name.startsWith('.')||(tracked&&!tracked.has(file)))continue;
     if(/\.(?:c|cpp|m|h|mjs|svg|png|txt|md|rs|metal|hlsl|inc)$/.test(file))files.push(file);
   }
 }

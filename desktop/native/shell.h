@@ -10,12 +10,18 @@ extern "C" {
 enum View { PANEL, ACTOR };
 enum Result { FAILURE, OK, CANCEL, MISSING };
 enum { MAX_LAYOUT=16384 };
-enum Policy { AVOID_TYPING=1, AVOID_MENU=2, PAUSE_FULLSCREEN=4, SHORTCUT=8 };
+enum Policy { AVOID_TYPING=1, AVOID_MENU=2, PAUSE_FULLSCREEN=4, SHORTCUT=8,
+    OBSERVE_BUSY=16, OBSERVE_VOLUME=32, OBSERVE_TYPING=64, WHEEL_X=256, STYLE_ONLY=1024 };
+enum { CURSOR_BYTES=2+32*32*4 };
+const uint8_t *cursor_data(void);
+unsigned actor_policy(void);
+unsigned signal_generation(void);
 enum Context { CLEAR, TYPING, MENU_BUSY, FULL_SCREEN, EXCLUDED };
 enum LoginState { LOGIN_OFF, LOGIN_ON, LOGIN_APPROVAL, LOGIN_BLOCKED };
 enum EffectKind { CONFIG=1, PICK, TEXT_LINE=4, TEXT_BLOCK, CHOOSE, CONFIRM, QUIT_APP, LOGIN, CHIME, ALERT };
 struct Request { int op,a,b;const char *title,*text;const uint8_t *data;size_t size; };
-struct Tick { int x,y,side;bool rest,draw;uint8_t hz; };
+struct PropDraw { int x,y,side,pixels;bool interactive,changed;const uint8_t *data; };
+struct Tick { int x,y,side;bool rest,draw;uint8_t hz;struct PropDraw prop; };
 unsigned actor_hz(void);
 struct Box {int x,y,w,h;};
 
@@ -41,7 +47,8 @@ void play_audio(const uint8_t *data,size_t size);
 void dialog_request(const struct Request *request);
 void displays(char *json,size_t capacity);
 void quit_app(void);
-void menu_state(bool loaded,bool paused,bool styled);
+void menu_state(bool loaded,bool paused,bool styled,const char *prop);
+void show_prop(const struct PropDraw *prop);
 enum LoginState login_item(int change);
 void watch_context(bool on);
 enum Context desktop_context(unsigned flags,const char *excluded);

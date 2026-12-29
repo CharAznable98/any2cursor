@@ -220,27 +220,87 @@ pub struct Asset {
     pub bytes: Arc<Vec<u8>>,
     pub id: String,
     pub model: Arc<Model>,
+    pub media: Arc<crate::media::Media>,
     work: Value,
     // Preserve the author's bytes, including whitespace, numeric precision
     // and pre-native key order. Only the in-memory view is migrated.
     source_manifest: Arc<[u8]>,
     pub layers: Vec<Vec<bool>>,
+    pub anchors: Vec<usize>,
+    pub needs: u64,
     pub(crate) rig: Arc<crate::rig::Plan>,
 }
 impl Asset {
     /// Each consumer has independent animation history, sharing only the
     /// immutable model and its precompiled work configuration.
+    pub fn cursor_config(&self, p: &Prefs, clip: Option<usize>) -> (i32, Vec<u8>) {
+        let work = &self.work;
+        let cursor = clip
+            .and_then(|i| self.model.names.get(i))
+            .and_then(|k| work["clipOptions"][k].get("cursor"))
+            .unwrap_or(&work["cursor"]);
+        if p.pointer == "work" {
+            if let Some(pointer) = self.media.pointers.get(cursor.text("file")) {
+                let mut data = Vec::with_capacity(4098);
+                for i in 0..2 {
+                    data.push(cursor["hotspot"][i].as_u64().unwrap_or(16) as u8);
+                }
+                data.extend(&pointer.bgra);
+                return (3, data);
+            }
+        }
+        let style = if p.pointer == "work" {
+            cursor.as_str().unwrap_or("system")
+        } else {
+            &p.pointer
+        };
+        (
+            match style {
+                "amber" => 1,
+                "crosshair" => 2,
+                _ => 0,
+            },
+            Vec::new(),
+        )
+    }
+    pub fn native_flags(&self) -> i32 {
+        use crate::rules::{BUSY, TYPING, VOLUME};
+        let rec = &self.work["recognition"];
+        16 * i32::from(self.needs & BUSY != 0)
+            + 32 * i32::from(self.needs & VOLUME != 0)
+            + 64 * i32::from(self.needs & TYPING != 0)
+            + 256 * i32::from(rec["wheelAxis"] == "x")
+    }
     pub fn animator(&self) -> crate::animation::Animator {
         crate::animation::Animator::configured(&self.model, &self.rig)
     }
     pub fn load(bytes: Vec<u8>, json: &[u8]) -> Result<Self> {
+        Self::resolve(bytes, json, None)
+    }
+    fn resolve(mut bytes: Vec<u8>, json: &[u8], dir: Option<&Path>) -> Result<Self> {
         let work = manifest::decode(json)?;
+        let media = Arc::new(crate::media::Media::prepare(&mut bytes, &work, dir)?);
         let model = Model::load(&bytes)?;
-        Program::compile(&work, &model.names)?;
+        let program = Program::compile(&work, &model.names)?;
+        let mut anchors = Vec::with_capacity(program.anchors.len());
+        for key in &program.anchors {
+            let mut found = model
+                .order
+                .iter()
+                .copied()
+                .filter(|&i| model.nodes[i].name == *key);
+            match (found.next(), found.next()) {
+                (Some(node), None) => anchors.push(node),
+                _ => return Err(format!("region/node · 需要场景内唯一的节点「{key}」")),
+            }
+        }
         let layers = model.layers(&work)?;
         let rig = crate::rig::Plan::compile(&model, &work)?;
         Ok(Self {
             id: hash(&bytes),
+            media,
+            anchors,
+            needs: program.needs,
             source_manifest: json.into(),
             bytes: Arc::new(bytes),
             model: Arc::new(model),
@@ -251,6 +311,14 @@ impl Asset {
     }
     /// This validated view and the animation plan must describe the same file.
     /// A different configuration is loaded as another asset.
+    pub fn sound(&self, clip: usize, volume: u8, elapsed: f64) -> Vec<u8> {
+        let s = &self.work["clipOptions"][&self.model.names[clip]]["sound"];
+        if let Some(sample) = self.media.samples.get(s.text("file")) {
+            sample.play(s, volume, elapsed)
+        } else {
+            crate::audio::chime(s, volume, elapsed)
+        }
+    }
     pub fn work(&self) -> &Value {
         &self.work
     }
@@ -274,7 +342,7 @@ impl Asset {
                 );
             }
             let json = read(manifest, MAX_MANIFEST)?;
-            Asset::load(read(model, MAX_MODEL)?, &json)
+            Asset::resolve(read(model, MAX_MODEL)?, &json, manifest.parent())
         }
         match paths {
             [one] if one.is_dir() => {

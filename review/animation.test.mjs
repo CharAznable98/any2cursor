@@ -98,3 +98,22 @@ test('live rate changes preserve pose and never speed up a reused one-shot',()=>
   a.play('stride',true,0,0);
   a.update(.2);near(a.x(),4);
 });
+
+test('independent node layers fade morph targets and restore the unmasked channels',()=>{
+  const root=new Object3D(),face=new Object3D();
+  root.add(face);face.name='face';face.morphTargetInfluences=[0,0.2];
+  const clips=[new AnimationClip('base',1,[]),new AnimationClip('blink',1,[
+    new NumberKeyframeTrack('face.morphTargetInfluences',[0,1],[0,0,1,1])
+  ])];
+  const a=createAnimator(root,clips,['base','blink'],{clips:{blink:{overlayMs:200}}});
+  a.play('base');
+  const layer={clip:'blink',nodes:['face'],startedMs:0,elapsedMs:1000};
+  a.apply({clip:'base',loop:true,layers:[layer]},100);
+  near(face.morphTargetInfluences[0],.5);near(face.morphTargetInfluences[1],.6);
+  a.apply({clip:'base',loop:true,layers:[layer]},200);
+  near(face.morphTargetInfluences[0],1);
+  a.apply({clip:'base',loop:true},220);
+  a.apply({clip:'base',loop:true},420);
+  near(face.morphTargetInfluences[0],0);near(face.morphTargetInfluences[1],.2);
+  a.stop();
+});

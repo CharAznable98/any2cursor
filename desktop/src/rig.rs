@@ -23,10 +23,12 @@ enum Input {
     LookX,
     LookY,
     View,
-    Side,
+    ScreenYaw,
+    Side(Option<f64>),
     Wave,
     Stride,
     Constant,
+    Volume,
 }
 struct Driver {
     nodes: Vec<usize>,
@@ -52,8 +54,20 @@ impl Driver {
             Input::LookX => m.look.x as f32,
             Input::LookY => m.look.y as f32,
             Input::View => -pose.yaw as f32,
-            Input::Side => {
-                if pose.yaw <= 0. {
+            Input::ScreenYaw => {
+                // Angle on a camera-aligned plane, measured from the down
+                // direction towards the right. A projected radial effect can
+                // follow the same heading as the root at any camera tilt.
+                let depth = m
+                    .view
+                    .tilt
+                    .unwrap_or_else(|| crate::render::View::new(1, 1).tilt)
+                    .sin();
+                let (right, forward) = (pose.yaw as f32).sin_cos();
+                right.atan2(forward * depth)
+            }
+            Input::Side(threshold) => {
+                if threshold.map_or(pose.yaw <= 0., |k| pose.yaw.sin() <= k) {
                     1.
                 } else {
                     -1.
@@ -62,6 +76,7 @@ impl Driver {
             Input::Wave => phase(m.time),
             Input::Stride => phase(m.phase),
             Input::Constant => 1.,
+            Input::Volume => m.volume as f32,
         };
         let weight = (self.gain * x).clamp(-1., 1.);
         if weight == 0. || !weight.is_finite() {
@@ -81,13 +96,30 @@ impl Driver {
 const ROT: u8 = 1;
 const TRANS: u8 = 2;
 const SCALE: u8 = 4;
+struct Impulse {
+    from: u64,
+    to: u64,
+    delta: Velocity,
+}
+
 struct Spring {
+    impulses: Arc<[Impulse]>,
+    scale_range: Option<(f32, f32)>,
     node: usize,
     clips: u64,
     rate: f32,
     damping: f32,
     limit: f32,
     channels: u8,
+}
+pub(crate) struct Reflection {
+    pub nodes: Vec<usize>,
+    pub right: bool,
+}
+pub(crate) struct Shrink {
+    pub roots: Vec<usize>,
+    pub branch: Vec<bool>,
+    pub response: f64,
 }
 pub(crate) struct StrideSync {
     pub nodes: Vec<bool>,
@@ -98,7 +130,12 @@ pub(crate) struct Plan {
     drivers: Vec<Driver>,
     springs: Vec<Spring>,
     pub blend: Vec<Option<f64>>,
+    pub overlay: Vec<f64>,
+    pub change: Option<f64>,
+    pub restart: Option<f64>,
     pub sync: Vec<Option<StrideSync>>,
+    pub shrink: Vec<Option<Shrink>>,
+    pub reflect: Vec<Option<Reflection>>,
     gains: Vec<f32>,
     pub camera: Camera,
 }
@@ -109,24 +146,31 @@ impl Plan {
             drivers: vec![],
             springs: vec![],
             blend: vec![],
+            overlay: vec![],
+            change: data["transition"]["blendMs"].as_f64(),
+            restart: data["transition"]["restartMs"].as_f64(),
             gains: vec![],
             sync: vec![],
+            shrink: vec![],
+            reflect: vec![],
             camera: Camera::parse(w),
         };
         for (i, name) in m.names.iter().enumerate() {
             let c = &data["clips"][name];
-            if c["holdAtMs"].as_f64().is_some_and(|v| v >= m.durations[i]) {
-                return Err(format!("「{name}」的按住时间点应在片段结束前"));
-            }
+            crate::motion::ClipMotion::validate(c, name, m.durations[i])?;
             plan.blend.push(c["blendMs"].as_f64());
+            plan.overlay.push(c.num(
+                "overlayMs",
+                c.num("blendMs", data["transition"].num("overlayMs", 100.)),
+            ));
             plan.gains.push(c.num("springGain", 1.) as f32);
         }
-        let mask = |v: &V| -> Result<u64> {
-            if v["clips"].is_null() {
+        let mask = |v: &V, field: &str| -> Result<u64> {
+            if v[field].is_null() {
                 return Ok(u64::MAX);
             }
             let mut bits = 0;
-            for k in v.items("clips") {
+            for k in v.items(field) {
                 let i = m
                     .names
                     .iter()
@@ -152,6 +196,49 @@ impl Plan {
                 .collect()
         };
         for (i, name) in m.names.iter().enumerate() {
+            plan.reflect
+                .push(if let Some(v) = data["clips"][name].get("reflectX") {
+                    let nodes = nodes(v).map_err(|e| {
+                        format!(
+                            "/motion/clips/{}/reflectX/nodes · {e}",
+                            crate::manifest::pointer(name)
+                        )
+                    })?;
+                    Some(Reflection {
+                        nodes,
+                        right: v["side"] == "right",
+                    })
+                } else {
+                    None
+                });
+            plan.shrink
+                .push(if let Some(v) = data["clips"][name].get("exitShrink") {
+                    let path = format!(
+                        "/motion/clips/{}/exitShrink/nodes",
+                        crate::manifest::pointer(name)
+                    );
+                    let mut roots = nodes(v).map_err(|e| format!("{path} · {e}"))?;
+                    let valid = m.node_roots(i);
+                    if roots
+                        .iter()
+                        .any(|&j| !valid.contains(&m.nodes[j].name.as_str()))
+                    {
+                        return Err(format!("{path} · 请指定当前动画控制的节点分支"));
+                    }
+                    let mut branch = vec![false; m.nodes.len()];
+                    for &j in &m.order {
+                        branch[j] =
+                            m.nodes[j].parent.is_some_and(|p| branch[p]) || roots.contains(&j);
+                    }
+                    roots.retain(|&j| !m.nodes[j].parent.is_some_and(|p| branch[p]));
+                    Some(Shrink {
+                        roots,
+                        branch,
+                        response: v.num("response", 16.),
+                    })
+                } else {
+                    None
+                });
             let Some(v) = data["clips"][name].get("strideSync") else {
                 plan.sync.push(None);
                 continue;
@@ -174,7 +261,7 @@ impl Plan {
         for v in data.items("drivers") {
             plan.drivers.push(Driver {
                 nodes: nodes(v)?,
-                clips: mask(v)?,
+                clips: mask(v, "clips")?,
                 input: match v.text("source") {
                     "turn" => Input::Turn,
                     "acceleration" => Input::Accel,
@@ -184,8 +271,10 @@ impl Plan {
                     "lookX" => Input::LookX,
                     "lookY" => Input::LookY,
                     "view" => Input::View,
-                    "side" => Input::Side,
+                    "side" => Input::Side(v["threshold"].as_f64()),
+                    "screenYaw" => Input::ScreenYaw,
                     "wave" => Input::Wave,
+                    "volume" => Input::Volume,
                     "stride" => Input::Stride,
                     _ => Input::Constant,
                 },
@@ -198,8 +287,8 @@ impl Plan {
             });
         }
         let mut used = vec![[0u64; 3]; m.nodes.len()];
-        for v in data.items("springs") {
-            let clips = mask(v)?;
+        for (index, v) in data.items("springs").iter().enumerate() {
+            let clips = mask(v, "clips")?;
             let mut channels = 0;
             for k in v.items("channels") {
                 channels |= if k == "translation" {
@@ -213,6 +302,38 @@ impl Plan {
             if channels == 0 {
                 channels = ROT;
             }
+            let scale_range = if let Some(limits) = v.get("scaleRange") {
+                let min = limits[0].as_f64().unwrap_or(0.);
+                let max = limits[1].as_f64().unwrap_or(0.);
+                if min > max || channels & SCALE == 0 {
+                    return Err(format!(
+                        "/motion/springs/{index}/scaleRange · 请启用 scale 并使用递增的范围"
+                    ));
+                }
+                Some((min as f32, max as f32))
+            } else {
+                None
+            };
+            let mut changes = Vec::new();
+            for (j, imp) in v.items("impulses").iter().enumerate() {
+                let path = format!("/motion/springs/{index}/impulses/{j}");
+                for (key, bit) in [("rotate", ROT), ("translate", TRANS), ("scale", SCALE)] {
+                    if imp.get(key).is_some() && channels & bit == 0 {
+                        return Err(format!("{path}/{key} · 未启用对应的弹簧通道"));
+                    }
+                }
+                let select = |k: &str| mask(imp, k).map_err(|e| format!("{path}/{k} · {e}"));
+                changes.push(Impulse {
+                    from: select("from")?,
+                    to: select("to")?,
+                    delta: Velocity {
+                        t: vector(&imp["translate"]),
+                        r: vector(&imp["rotate"]) * (PI / 180.),
+                        s: vector(&imp["scale"]),
+                    },
+                });
+            }
+            let impulses: Arc<[Impulse]> = changes.into();
             for node in nodes(v)? {
                 for (i, bits) in used[node].iter_mut().enumerate() {
                     if channels & (1 << i) != 0 {
@@ -226,6 +347,8 @@ impl Plan {
                     }
                 }
                 plan.springs.push(Spring {
+                    scale_range,
+                    impulses: impulses.clone(),
                     node,
                     clips,
                     channels,
@@ -247,6 +370,7 @@ struct Velocity {
 }
 #[derive(Default)]
 struct State {
+    track: Option<(usize, f64)>,
     value: Option<Trs>,
     velocity: Velocity,
 }
@@ -278,6 +402,9 @@ impl Spring {
         }
         if self.channels & SCALE != 0 {
             out.s += solve(value.s - goal.s, &mut v.s);
+            if let Some((low, high)) = self.scale_range {
+                out.s = out.s.clamp(Vec3::splat(low), Vec3::splat(high));
+            }
         }
         if self.channels & ROT != 0 {
             let r = solve(log_rotation(value.q * goal.q.conjugate()), &mut v.r);
@@ -318,14 +445,19 @@ impl Rig {
         self.at = None;
         self.local.clear();
     }
-    pub fn apply(&mut self, pose: Pose, visible: &[Trs], now: f64) {
+    pub fn apply(&mut self, pose: Pose, visible: &[Trs], layers: &[Vec<bool>], now: f64) {
         if self.plan.springs.is_empty() && self.plan.drivers.is_empty() {
             return;
         }
         self.local.clear();
         self.local.extend_from_slice(visible);
-        let clip = pose.base.clip;
-        let active = 1u64 << clip;
+        let overlays = pose
+            .overlay
+            .into_iter()
+            .chain(pose.layers.into_iter().flatten());
+        let active = overlays
+            .clone()
+            .fold(1u64 << pose.base.clip, |bits, t| bits | (1u64 << t.clip));
         for driver in &self.plan.drivers {
             if driver.clips & active != 0 {
                 driver.apply(pose, &mut self.local);
@@ -334,13 +466,45 @@ impl Rig {
         let dt = self.at.replace(now).map_or(f64::INFINITY, |t| now - t);
         let reset = pose.motion.reset || !(0.0..=200.).contains(&dt);
         for (spring, state) in self.plan.springs.iter().zip(&mut self.states) {
-            if reset || spring.clips & active == 0 {
+            // A node belongs to the highest covering layer. This keeps spring
+            // filters disjoint and leaves legs on the locomotion gain.
+            let track = overlays
+                .clone()
+                .rev()
+                .find(|p| {
+                    layers
+                        .get(p.clip)
+                        .and_then(|mask| mask.get(spring.node))
+                        .copied()
+                        .unwrap_or(false)
+                })
+                .unwrap_or(pose.base);
+            let clip = track.clip;
+            let key = (clip, track.started);
+            let previous = state.track;
+            let enabled = spring.clips & (1u64 << clip) != 0;
+            if reset || !enabled {
                 *state = State::default();
-                if spring.clips & active == 0 {
+                if !enabled {
                     state.value = Some(self.local[spring.node]);
+                    state.track = Some(key);
                     continue;
                 }
             }
+            // First matching edge only. A seek or a newly opened preview
+            // has no prior pose and must not inherit an entry velocity.
+            if let Some((from, _)) = previous.filter(|t| !reset && *t != key) {
+                if let Some(change) = spring
+                    .impulses
+                    .iter()
+                    .find(|x| x.from & (1 << from) != 0 && x.to & (1 << clip) != 0)
+                {
+                    state.velocity.t += change.delta.t;
+                    state.velocity.r += change.delta.r;
+                    state.velocity.s += change.delta.s;
+                }
+            }
+            state.track = Some(key);
             let target = &mut self.local[spring.node];
             *target = spring.integrate(
                 *target,

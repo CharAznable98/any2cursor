@@ -9,7 +9,9 @@ static NSInteger choice;
 static double scale=1.0;
 
 double panel_time(void){
-    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
+    // NSEvent.timestamp is uptime. Keep frame and input timestamps comparable
+    // even after sleep so a new prop can reject clicks made before it existed.
+    struct timespec t;clock_gettime(CLOCK_UPTIME_RAW,&t);
     return t.tv_sec*1000.0+t.tv_nsec/1e6;
 }
 static NSString *str(const char *bytes){return bytes?[NSString stringWithUTF8String:bytes]:@"";}
@@ -110,7 +112,14 @@ static Board *board;
 }
 - (void)mouse:(NSEvent *)event kind:(unsigned)kind{
     NSPoint p=[self convertPoint:[event locationInWindow] fromView:nil];
-    double amount=kind==7?-[event scrollingDeltaY]/([event hasPreciseScrollingDeltas]?46.0:1.0):0;
+    double amount=0;
+    if(kind==7){
+        double y=-[event scrollingDeltaY],x=-[event scrollingDeltaX];
+        bool horizontal=x!=0&&(!y||(actor_policy()&WHEEL_X));
+        amount=horizontal?x:y;
+        kind=[event hasPreciseScrollingDeltas]?(horizontal?12:11):(horizontal?10:7);
+        if(!amount)return;
+    }
     bool link=a2c_event(kind,p.x/scale,p.y/scale,amount,panel_time());
     [(link?[NSCursor pointingHandCursor]:[NSCursor arrowCursor])set];
     dispatch();if(kind)poll_panel();

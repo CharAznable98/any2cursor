@@ -571,3 +571,512 @@ fn coverage_smooths_thin_edges_without_darkening_transparent_pixels() {
     }
     assert!(edges > 50);
 }
+
+fn triangle_clips() -> Asset {
+    let (mut g, b) = fixture();
+    g["nodes"][1]["name"] = json!("root");
+    for name in ["second", "face"] {
+        let mut clip = g["animations"][0].clone();
+        clip["name"] = json!(name);
+        clip["channels"][0]["target"]["node"] = json!(0);
+        g["animations"].as_array_mut().unwrap().push(clip);
+    }
+    Asset::load(glb(&g, &b), SAMPLE_MANIFEST).unwrap()
+}
+
+#[test]
+fn diagnostics_point_to_the_offending_value_and_validate_dormant_references() {
+    let a = sample();
+    let mut w = a.work().clone();
+    w["rules"] = json!([{"id":"contact","enabled":false,"clip":"greet","when":{"all":[{"event":"rightClick"},
+        {"region":{"node":"missing","shape":"ellipse","x":0.5,"y":0.5,"width":1,"height":1}}]}}]);
+    assert!(configured(&a, &w).is_err());
+    w["rules"][0]["when"]["all"][1]["region"]["node"] = json!("item");
+    assert_eq!(
+        configured(&a, &w).unwrap().needs & any2cursor::rules::RIGHT_CLICK,
+        0
+    );
+    w["rules"][0]["when"]["all"][1]["region"]["height"] = json!(0);
+    assert!(configured(&a, &w)
+        .err()
+        .unwrap()
+        .contains("/rules/0/when/all/1/region/height"));
+    w["rules"] = json!([]);
+    w["motion"] = json!({"clips":{"a/b~c":{"holdAtMs":-1}}});
+    assert!(configured(&a, &w)
+        .err()
+        .unwrap()
+        .contains("/motion/clips/a~1b~0c/holdAtMs"));
+}
+
+fn square_png(w: u32, h: u32, color: [u8; 4]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut e = png::Encoder::new(&mut bytes, w, h);
+    e.set_color(png::ColorType::Rgba);
+    e.set_depth(png::BitDepth::Eight);
+    let mut writer = e.write_header().unwrap();
+    writer
+        .write_image_data(&color.repeat((w * h) as usize))
+        .unwrap();
+    writer.finish().unwrap();
+    bytes
+}
+
+#[test]
+fn embedded_media_round_trip_is_immutable_and_honors_the_user() {
+    use any2cursor::{
+        audio::chime,
+        host::{Screen, Stage},
+        rules::LD,
+    };
+    use std::fs;
+    let instance = std::env::temp_dir().join(format!("a2c-media-{}", std::process::id()));
+    fs::create_dir_all(&instance).unwrap();
+    let a = triangle_clips();
+    let mut w = a.work().clone();
+    w["cursor"] = json!({"file":"hand.png","hotspot":[1,31]});
+    w["events"]["leftDown"] = json!("second");
+    w["rules"] = json!([{"id":"local","clip":"face","when":{"event":"leftDown"}}]);
+    w["clipOptions"] = json!({
+        "second":{"sound":{"file":"voice.wav","cooldownMs":90},"cursor":"amber"},
+        "face":{"layer":1,"nodes":["item"],"sound":{"notes":[680],"noteMs":45}}
+    });
+    w["prop"] = json!({"label":"test","file":"hand.png","size":64,"radius":12});
+    let files = || Asset::import(std::slice::from_ref(&instance));
+    let save = |w: &Value| {
+        fs::write(instance.join("manifest.json"), manifest::encode(w).unwrap()).unwrap()
+    };
+    save(&w);
+    fs::write(instance.join("model.glb"), a.bytes.as_slice()).unwrap();
+    let wav = chime(&json!({"notes":[1200],"noteMs":110}), 100, 0.);
+    fs::write(instance.join("voice.wav"), &wav).unwrap();
+    assert!(files().is_err(), "no image");
+    for invalid in [
+        vec![1],
+        square_png(16, 32, [0, 0, 0, 255]),
+        square_png(32, 32, [255, 255, 255, 0]),
+    ] {
+        fs::write(instance.join("hand.png"), invalid).unwrap();
+        assert!(files().is_err());
+    }
+    fs::write(
+        instance.join("hand.png"),
+        square_png(16, 16, [50, 100, 200, 128]),
+    )
+    .unwrap();
+    for name in [
+        "aux.png",
+        "con.png",
+        "/file.png",
+        "../hand.png",
+        "hand.PnG",
+        "a.wav",
+        "x.y.png",
+    ] {
+        w["cursor"]["file"] = json!(name);
+        save(&w);
+        assert!(files().is_err(), "{name}");
+    }
+    w["cursor"]["file"] = json!("hand.png");
+    save(&w);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let link = instance.join("link.png");
+        symlink(instance.join("hand.png"), &link).unwrap();
+        w["cursor"]["file"] = json!("link.png");
+        save(&w);
+        assert!(files().is_err());
+        fs::remove_file(link).unwrap();
+        w["cursor"]["file"] = json!("hand.png");
+        save(&w);
+    }
+    let packed = files().unwrap();
+    assert_eq!(
+        &fs::read(instance.join("model.glb")).unwrap(),
+        a.bytes.as_ref()
+    );
+    let zip = archive::pack(&packed.bytes, packed.manifest_bytes()).unwrap();
+    fs::remove_dir_all(instance).unwrap();
+    let copy = Asset::from_zip(&zip).unwrap();
+    assert_eq!(packed.bytes, copy.bytes);
+    assert_eq!(copy.work(), &w);
+    assert_eq!(copy.media.samples.len(), 1);
+    assert_eq!(copy.media.pointers.len(), 1);
+    assert_eq!(copy.media.sprites.len(), 1);
+    let mut prefs = Prefs::default();
+    assert_eq!(copy.cursor_config(&prefs, None), (0, vec![]));
+    prefs.pointer = "work".into();
+    let (role, cursor) = copy.cursor_config(&prefs, None);
+    assert_eq!(role, 3);
+    assert_eq!(cursor.len(), 4098);
+    assert_eq!(&cursor[..6], &[1, 31, 100, 50, 25, 128]);
+    assert_eq!(copy.cursor_config(&prefs, Some(1)), (1, vec![]));
+    prefs.pointer = "crosshair".into();
+    assert_eq!(copy.cursor_config(&prefs, Some(1)), (2, vec![]));
+    assert_eq!(copy.sound(1, 100, 0.), wav);
+    assert!(copy.sound(1, 0, 0.).is_empty());
+    let screens =
+        Screen::layout(r#"[{"id":1,"x":0,"y":0,"width":600,"height":800,"scale":1}]"#).unwrap();
+    let mut s = Stage::new(copy);
+    assert_ne!(s.asset.needs & LD, 0);
+    let packet = "100 100\nleftDown 100 100 1 0 0";
+    assert!(s
+        .tick(&screens, &prefs, 0, 0., packet)
+        .unwrap()
+        .audio
+        .is_none());
+    prefs.volume = 100;
+    let f = s.tick(&screens, &prefs, 0, 120., packet).unwrap();
+    let mixed = f.audio.unwrap();
+    assert_eq!(mixed.len(), wav.len());
+    assert_ne!(&mixed[44..2044], &wav[44..2044]);
+    assert_eq!(&mixed[2400..], &wav[2400..]);
+    assert!(s
+        .tick(&screens, &prefs, 0, 131., "100 100")
+        .unwrap()
+        .audio
+        .is_none());
+}
+
+#[test]
+fn a_named_node_follows_the_visible_animated_pose_including_mirroring() {
+    use glam::DVec2;
+    let a = triangle_clips();
+    let mut w = a.work().clone();
+    w["rules"] = json!([{"id":"spot","when":{"region":{"node":"item","shape":"rect","x":0.5,"y":0.5,"width":0.5,"height":0.7}},"clip":"second"}]);
+    w["clipOptions"] = json!({"face":{"layer":1,"nodes":["item"]}});
+    w["motion"] = json!({"view":{"size":1,"center":[0,0,0],"tilt":0},"clips":{"face":{"overlayMs":100}},
+        "drivers":[{"source":"constant","nodes":["item"],"clips":["face"],"translate":[0,0.1,0]}]});
+    let actor = configured(&a, &w).unwrap();
+    let mut anim = actor.animator();
+    let mut pose = Pose::default();
+    pose.motion.view = any2cursor::motion::Camera {
+        size: Some(1.),
+        center: Some(glam::Vec3::ZERO),
+        tilt: Some(0.),
+    };
+    let mut points = [DVec2::NAN];
+    let mut project = |pose, t| {
+        anim.animate(&actor.model, &actor.layers, pose, t);
+        anim.project(&actor.model, pose, &actor.anchors, &mut points);
+        points[0]
+    };
+    pose.base.elapsed = 200.;
+    assert!(project(pose, 0.).distance(DVec2::new(0.05, 0.)) < 1e-6);
+    pose.layers[0] = Some(Track {
+        clip: 2,
+        elapsed: 800.,
+        started: 0.,
+        ..Track::default()
+    });
+    assert!(project(pose, 50.).distance(DVec2::new(0.15, -0.1)) < 1e-6);
+    pose.base.mirror = true;
+    assert!(project(pose, 100.).distance(DVec2::new(-0.25, -0.1)) < 1e-6);
+}
+
+#[test]
+fn interactive_preview_accepts_system_samples_without_leaking_desktop_clicks() {
+    use any2cursor::preview::Preview;
+    let a = triangle_clips();
+    let mut w = a.work().clone();
+    w["events"] =
+        json!({"idle":"greet","systemBusy":"second","volumeChanged":"face","leftDown":"face"});
+    let a = configured(&a, &w).unwrap();
+    let mut p = Preview::playfield(&a, 0., glam::DVec2::new(318., 280.), 96., true).unwrap();
+    assert!(p.scale > 3.);
+    p.system_input(
+        10.,
+        "tick 55 55\nleftDown 55 55 1 0 0\nbusy 0 0 0 1 0\nvolumeInit 0 0 0 0.2 0",
+    );
+    p.frame(&a, 16., 0, true);
+    assert_eq!(p.pose.top().clip, 1);
+    p.system_input(20., "tick 55 55\nvolume 0 0 0 0.5 0");
+    p.frame(&a, 32., 0, true);
+    assert_eq!(p.pose.top().clip, 2);
+    p.play(0, 40.);
+    p.system_input(50., "tick 55 55\nvolume 0 0 0 1 0");
+    p.frame(&a, 56., 0, true);
+    assert!(p.manual.is_some());
+    assert_eq!(p.pose.top().clip, 0);
+}
+
+#[test]
+fn prop_respects_dpi_work_area_click_ownership_and_visibility() {
+    use any2cursor::{
+        host::{Screen, Stage},
+        rules::PROP_HELD,
+    };
+    use glam::DVec2;
+    use std::fs;
+    let d = std::env::temp_dir().join(format!("a2c-prop-{}", std::process::id()));
+    fs::create_dir_all(&d).unwrap();
+    let a = sample();
+    let mut w = a.work().clone();
+    w["prop"] = json!({"label":"shape","file":"x.png","size":40,"radius":16,"launchX":[0,0],"launchY":[100,100],
+        "bounce":0.75,"dragGain":1,"maxSpeed":800,"hitSpeed":100,"hitMargin":10,"hitGain":0.7,"hitLimit":300,
+        "grabButton":"right","dismissButton":"middle"});
+    w["rules"] = json!([{"id":"held","when":{"event":"propHeld"},"setState":"held"}]);
+    w["motion"] =
+        json!({"context":{"menuScale":0.6,"menuOpacity":0.7,"typingOpacity":0,"menuResponse":10}});
+    let save =
+        |w: &Value| fs::write(d.join("manifest.json"), manifest::encode(w).unwrap()).unwrap();
+    fs::write(d.join("x.png"), square_png(128, 128, [20, 255, 95, 255])).unwrap();
+    fs::write(d.join("model.glb"), a.bytes.as_slice()).unwrap();
+    save(&w);
+    let mut stage = Stage::new(Asset::import(std::slice::from_ref(&d)).unwrap());
+    for (key, val) in [
+        ("radius", json!(32)),
+        ("launchX", json!([3, 1])),
+        ("grabButton", json!("middle")),
+    ] {
+        let mut bad = w.clone();
+        bad["prop"][key] = val;
+        save(&bad);
+        assert!(Asset::import(std::slice::from_ref(&d)).is_err());
+    }
+    fs::remove_dir_all(d).unwrap();
+    let layout=Screen::layout(r#"[{"id":1,"x":-2000,"y":-200,"width":2000,"height":1600,"scale":2,"work":[-1990,-180,-10,1200]}]"#).unwrap();
+    let prefs = Prefs::default();
+    stage.seed = Some(33);
+    stage.toggle_prop();
+    // A tray selection may be delivered by raw input in the first batch.
+    // It happened before the surface existed and must not catch the toss.
+    stage
+        .tick(
+            &layout,
+            &prefs,
+            0,
+            0.,
+            "-800 1167\nrightDown -800 1167 2 0 0\nrightUp -800 1167 0 0 0",
+        )
+        .unwrap();
+    assert_eq!(stage.prop.body.as_ref().unwrap().velocity.y, 200.);
+    stage.tick(&layout, &prefs, 0, 16., "-800 1167").unwrap();
+    let body = stage.prop.body.as_ref().unwrap();
+    assert_eq!(body.center, DVec2::new(-800., 1168.));
+    assert!(body.velocity.y < 0.);
+    let draw = stage.prop.surface(&stage.asset, 1).unwrap();
+    assert!(draw.changed && draw.interactive);
+    assert_eq!(
+        (draw.x, draw.y, draw.side, draw.pixels),
+        (-840, 1128, 80, 80)
+    );
+    assert_eq!(draw.bgra.len(), 80 * 80 * 4);
+    assert!(!stage.prop.surface(&stage.asset, 1).unwrap().changed);
+    stage
+        .tick(
+            &layout,
+            &prefs,
+            0,
+            30.,
+            "-800 1167\nrightDown -800 1167 2 0 30",
+        )
+        .unwrap();
+    let p = &stage.run.as_ref().unwrap().player;
+    assert_ne!(p.program.needs & PROP_HELD, 0);
+    assert_eq!(p.state, "held");
+    stage
+        .tick(&layout, &prefs, 0, 40., "-950 900\nmotion -950 900 2 0 40")
+        .unwrap();
+    assert_eq!(
+        stage.prop.body.as_ref().unwrap().center,
+        DVec2::new(-950., 900.)
+    );
+    stage
+        .tick(&layout, &prefs, 0, 50., "-950 900\nrightUp -950 900 0 0 50")
+        .unwrap();
+    assert!((stage.prop.body.as_ref().unwrap().reading().speed - 800.).abs() < 1e-6);
+    stage
+        .tick(&layout, &prefs, 0, 60., "-950 930\nmotion -950 930 0 0 60")
+        .unwrap();
+    let b = stage.prop.body.as_ref().unwrap();
+    assert!(b.velocity.y > 0. && b.reading().speed <= 300.);
+    let f = stage
+        .tick(
+            &layout,
+            &prefs,
+            2,
+            160.,
+            "-950 930\nmiddleDown -950 910 4 0 160",
+        )
+        .unwrap();
+    assert!(!stage.prop.shown());
+    assert!(f.zoom > 0.6 && f.zoom < 1.);
+    assert_eq!(f.opacity, 0.7);
+    stage.toggle_prop();
+    assert_eq!(
+        stage
+            .tick(&layout, &prefs, 1, 170., "-950 930")
+            .unwrap()
+            .opacity,
+        0.
+    );
+    // The raw-input pipe can deliver a tray click one or more frames late.
+    // Only the new surface ignores it, irrespective of the configured buttons.
+    stage
+        .tick(
+            &layout,
+            &prefs,
+            0,
+            180.,
+            "-950 930\nrightDown -950 930 2 0 167\nrightUp -950 930 0 0 168",
+        )
+        .unwrap();
+    assert!(stage.prop.body.as_ref().unwrap().velocity.y > 0.);
+    stage
+        .tick(
+            &layout,
+            &prefs,
+            0,
+            190.,
+            "-950 930\nmiddleDown -950 930 4 0 169\nmiddleUp -950 930 0 0 170",
+        )
+        .unwrap();
+    assert!(stage.prop.shown());
+    // A real grab just after launch may also arrive in a later batch.
+    stage
+        .tick(
+            &layout,
+            &prefs,
+            0,
+            200.,
+            "-950 930\nrightDown -950 930 2 0 171",
+        )
+        .unwrap();
+    assert!(stage.prop.body.as_ref().unwrap().held);
+    stage.cover(true);
+    assert!(!stage.prop.shown());
+    stage.cover(false);
+    stage.toggle_prop();
+    stage.rebase();
+    assert!(!stage.prop.shown());
+}
+
+#[test]
+fn spring_impulses_are_applied_once_on_the_first_matching_transition() {
+    let a = sample();
+    let mut w = a.work().clone();
+    w["motion"] = json!({"springs":[{"nodes":["item"],"channels":["scale"],"response":20.,"damping":0.8,
+        "scaleRange":[0.8,1.03],"impulses":[{"from":["greet"],"to":["greet"],"scale":[0.,10.,0.]},
+        {"scale":[0.,-10.,0.]}]}]});
+    let a = configured(&a, &w).unwrap();
+    let mut anim = a.animator();
+    let mut pose = Pose::default();
+    anim.animate(&a.model, &a.layers, pose, 0.);
+    assert_eq!(anim.world[0].y_axis.y, 1.);
+    pose.base.started = 16.;
+    for i in 1..=50 {
+        anim.animate(&a.model, &a.layers, pose, 16. * f64::from(i));
+        if i == 1 {
+            assert_eq!(anim.world[0].y_axis.y, 1.03);
+        }
+    }
+    assert!((anim.world[0].y_axis.y - 1.).abs() < 0.0001);
+    pose.base.started = 816.;
+    pose.motion.reset = true;
+    anim.animate(&a.model, &a.layers, pose, 816.);
+    assert_eq!(anim.world[0].y_axis.y, 1.);
+    for delta in [
+        json!({"to":["missing"],"scale":[0,1,0]}),
+        json!({"translate":[0,1,0]}),
+    ] {
+        w["motion"]["springs"][0]["impulses"][0] = delta;
+        assert!(configured(&a, &w)
+            .err()
+            .unwrap()
+            .contains("/motion/springs/0/impulses/0"));
+    }
+}
+
+#[test]
+fn a_departing_branch_shrinks_without_affecting_the_next_pose() {
+    let (mut doc, body) = fixture();
+    doc["nodes"][1]["name"] = json!("origin");
+    let mut other = doc["animations"][0].clone();
+    other["name"] = json!("other");
+    doc["animations"].as_array_mut().unwrap().push(other);
+    let a = Asset::load(glb(&doc, &body), SAMPLE_MANIFEST).unwrap();
+    let mut w = a.work().clone();
+    w["motion"] = json!({"clips":{"greet":{"exitShrink":{"nodes":["origin"],"response":10}}}});
+    let a = configured(&a, &w).unwrap();
+    let mut anim = a.animator();
+    let mut pose = Pose::default();
+    pose.base.elapsed = 500.;
+    anim.animate(&a.model, &a.layers, pose, 0.);
+    pose.base.clip = 1;
+    pose.base.started = 16.;
+    pose.base.elapsed = 0.;
+    anim.animate(&a.model, &a.layers, pose, 16.);
+    anim.animate(&a.model, &a.layers, pose, 116.);
+    assert!((anim.world[0].y_axis.y - (-1f32).exp()).abs() < 0.0001);
+    assert!((anim.world[0].w_axis.x - 0.125).abs() < 0.0001);
+    pose.base.clip = 0;
+    pose.base.started = 170.;
+    anim.animate(&a.model, &a.layers, pose, 170.);
+    assert_eq!(anim.world[0].y_axis.y, 1.);
+    w["motion"]["clips"]["greet"]["exitShrink"]["nodes"] = json!(["item"]);
+    assert!(configured(&a, &w)
+        .err()
+        .unwrap()
+        .contains("/exitShrink/nodes"));
+}
+
+#[test]
+fn reflection_is_local_to_the_selected_nodes_and_side() {
+    let (mut g, b) = fixture();
+    g["nodes"][1]["name"] = json!("moving");
+    g["nodes"][0]["translation"] = json!([0.25, 0., 0.]);
+    let a = Asset::load(glb(&g, &b), SAMPLE_MANIFEST).unwrap();
+    let mut w = a.work().clone();
+    w["motion"] = json!({"clips":{"greet":{"reflectX":{"side":"right","nodes":["moving"]}}}});
+    let a = configured(&a, &w).unwrap();
+    let mut anim = a.animator();
+    let mut pose = Pose::default();
+    pose.base.elapsed = 1000.;
+    for (yaw, expected) in [(-1., 0.5), (1., 0.), (-1., 0.5)] {
+        pose.yaw = yaw;
+        anim.animate(&a.model, &a.layers, pose, 0.);
+        assert!((anim.world[0].w_axis.x - expected).abs() < 0.0001);
+    }
+    w["motion"]["clips"]["greet"]["reflectX"]["nodes"] = json!(["absent"]);
+    assert!(configured(&a, &w)
+        .err()
+        .unwrap()
+        .contains("/reflectX/nodes"));
+}
+#[test]
+fn sound_overlap_is_opt_in_and_respects_cooldowns() {
+    use any2cursor::host::{Screen, Stage};
+    let a = sample();
+    let screens =
+        Screen::layout(r#"[{"id":1,"x":0,"y":0,"width":600,"height":800,"scale":1}]"#).unwrap();
+    let prefs = Prefs {
+        volume: 60,
+        ..Prefs::default()
+    };
+    for overlap in [false, true] {
+        let mut w = a.work().clone();
+        w["events"]["leftDown"] = json!("greet");
+        w["clipOptions"] = json!({"greet":{"sound":{"notes":[440,880],"noteMs":80,"overlap":overlap,"cooldownMs":50}}});
+        let mut stage = Stage::new(configured(&a, &w).unwrap());
+        let down = "100 100\nleftDown 100 100 1 0 0";
+        let tap = stage
+            .tick(&screens, &prefs, 0, 0., down)
+            .unwrap()
+            .audio
+            .unwrap();
+        assert!(stage
+            .tick(&screens, &prefs, 0, 25., down)
+            .unwrap()
+            .audio
+            .is_none());
+        let other = stage
+            .tick(&screens, &prefs, 0, 62., down)
+            .unwrap()
+            .audio
+            .unwrap();
+        assert_eq!(tap != other, overlap);
+        assert_eq!(&tap[tap.len() - 1000..], &other[other.len() - 1000..]);
+    }
+}

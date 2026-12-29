@@ -5,13 +5,14 @@ import {join} from 'node:path';
 
 const classes=names=>names.split(' ').map(name=>'_OBJC_CLASS_$_'+name);
 const libraries={
-  CoreGraphics:['_CGDataProviderCreateWithCFData','_CGDataProviderRelease','_CGColorSpaceCreateDeviceRGB',
+  CoreAudio:['_AudioObjectGetPropertyData'],
+  CoreGraphics:['_CGEventSourceCounterForEventType','_CGDataProviderCreateWithCFData','_CGDataProviderRelease','_CGColorSpaceCreateDeviceRGB',
     '_CGColorSpaceRelease','_CGImageCreate','_CGImageRelease','_CGContextSaveGState','_CGContextRestoreGState',
     '_CGContextTranslateCTM','_CGContextScaleCTM','_CGContextDrawImage','_CGDisplayHideCursor','_CGDisplayShowCursor','_CGEventGetLocation','_CGMainDisplayID',
     '_CGEventSourceSecondsSinceLastEventType','_CGWindowListCopyWindowInfo','_kCGWindowOwnerPID','_kCGWindowLayer','_kCGWindowBounds'],
   Carbon:['_GetApplicationEventTarget','_GetEventParameter','_InstallEventHandler','_RemoveEventHandler',
     '_RegisterEventHotKey','_UnregisterEventHotKey'],
-  AppKit:[...classes('NSAlert NSApplication NSColor NSCursor NSEvent NSImage NSImageView NSMenu NSMenuItem NSOpenPanel NSPanel NSSavePanel NSScreen NSStatusBar NSWindow NSWorkspace'),
+  AppKit:['_NSWorkspaceWillLaunchApplicationNotification','_NSWorkspaceDidLaunchApplicationNotification',...classes('NSAlert NSApplication NSColor NSCursor NSEvent NSImage NSImageView NSMenu NSMenuItem NSOpenPanel NSPanel NSSavePanel NSScreen NSStatusBar NSWindow NSWorkspace'),
     ...classes('NSView NSGraphicsContext NSBezierPath NSFont NSMutableParagraphStyle NSTextField NSScrollView NSTextView NSSound'),
     '_NSRectFill','_NSRectClip','_NSFontAttributeName','_NSForegroundColorAttributeName','_NSParagraphStyleAttributeName',
     '_NSPasteboardTypeFileURL','_NSFontWeightRegular','_NSFontWeightSemibold',

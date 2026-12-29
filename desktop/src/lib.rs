@@ -12,14 +12,17 @@ pub mod gpu;
 pub mod host;
 pub mod library;
 pub mod manifest;
+pub mod media;
 pub mod model;
 pub mod motion;
 pub mod panel;
 pub mod player;
 pub mod preview;
+pub mod prop;
 pub mod render;
 mod rig;
 pub mod rules;
+mod schedule;
 mod texture;
 
 pub type Result<T> = std::result::Result<T, String>;

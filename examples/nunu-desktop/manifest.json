@@ -10,11 +10,16 @@
   "motion": {
     "follow": {
       "target": "radius",
+      "speedMode": "limit",
+      "pointerYaw": 53.85803274229738,
+      "turnResponse": 13.333333333333334,
       "response": 38.0,
       "damping": 0.86,
       "moveAt": 0.03,
       "lagAt": 0.01
     },
+    "transition": { "strideMs": 80, "mixRun": 2, "mixWalk": 1.25, "overlayMs": 100 },
+    "feedback": { "turnResponse": 20, "accelerationResponse": 9, "accelerationLimit": 100 },
     "springs": [
       {
         "nodes": [
@@ -269,6 +274,15 @@
     "fastOrbit": "dizzy",
     "wake": "wake"
   },
+  "eventOptions": {
+    "idle": { "priority": 0, "rest": true },
+    "inactive": { "priority": 3, "rest": true },
+    "wake": { "priority": 20 },
+    "leftClick": { "priority": 40, "order": -1 },
+    "rightDown": { "priority": 40 },
+    "middleDown": { "priority": 40 },
+    "fastOrbit": { "priority": 40, "blockOrbit": true }
+  },
   "clipOptions": {
     "follow": { "hint": "把指针移远，加快移动速度" },
     "walk": { "hint": "在停留距离外慢慢移动鼠标" },
@@ -345,7 +359,25 @@
   "recognition": {
     "stopAfterMs": 180,
     "chaseGapMs": 180,
-    "orbit": { "degrees": 720, "withinMs": 2400 },
+    "clickPosition": "release",
+    "singleClick": "immediate",
+    "dragButton": "left",
+    "dragDistance": 6,
+    "longPressMs": 500,
+    "releaseMode": "gesture",
+    "orbit": {
+      "degrees": 720,
+      "withinMs": 2400,
+      "unit": "radius",
+      "minRadius": 0.5,
+      "maxRadius": 2,
+      "direction": "either",
+      "consistency": 0.8,
+      "maxGapMs": 200,
+      "maxStep": 90,
+      "allowButtons": false,
+      "rearmMs": 400
+    },
     "inactiveAfterMs": 26000
   },
   "initialState": "平静",
@@ -422,7 +454,8 @@
                 "region": { "shape": "rect", "x": 0.5, "y": 0.635, "width": 0.68, "height": 0.23 }
               }
             ]
-          }
+          },
+          { "not": { "region": { "shape": "rect", "x": 0.5, "y": 0.765, "width": 0.2, "height": 0.22 } } }
         ]
       },
       "clip": "pat",
@@ -545,6 +578,7 @@
     },
     {
       "id": "收好布币",
+      "cancelClips": ["polish"],
       "when": {
         "all": [
           { "state": "擦币" },

@@ -470,7 +470,9 @@ impl Panel {
             );
             self.text(
                 rect(r.x + 16, pic.y + h + 35, r.w - 32, 25),
-                if interactive {
+                if p.manual.is_some() {
+                    "正在试播单段动画"
+                } else if interactive {
                     "在预览区移动、点击或滚动鼠标"
                 } else {
                     let hint = a.work()["clipOptions"][name].text("hint");
@@ -486,6 +488,17 @@ impl Panel {
             );
         }
         let y = r.y + r.h - 69;
+        if interactive && a.work()["position"]["mode"] == "follow" && area.x < 960. {
+            let w = (r.w - 46) / 2;
+            let caption = if app.preview.as_ref().is_some_and(|p| p.scale > 1.) {
+                "实际大小"
+            } else {
+                "扩大范围"
+            };
+            self.btn(rect(r.x + 18, y, w, 45), caption, A::PreviewRange, 2);
+            self.btn(rect(r.x + 28 + w, y, w, 45), "重置预览", A::Restart, 2);
+            return;
+        }
         let (caption, action) = if interactive {
             ("重置预览", A::Restart)
         } else {
@@ -912,7 +925,7 @@ impl Panel {
                 captured
             }
             0 => over || self.preview_buttons != 0,
-            7 => over,
+            7 | 10..=14 => over,
             _ => false,
         };
         if let Some(r) = self.picture.filter(|_| app.page == Page::Guide && forward) {
@@ -925,6 +938,11 @@ impl Panel {
                     5 => MD,
                     6 => MU,
                     7 => WHEEL,
+                    10 => crate::rules::HORIZONTAL,
+                    11 => crate::rules::WHEEL_PRECISE,
+                    12 => crate::rules::HORIZONTAL_PRECISE,
+                    13 => crate::rules::WHEEL_WIN,
+                    14 => crate::rules::HORIZONTAL_WIN,
                     _ => MOTION,
                 };
                 p.input(
@@ -935,8 +953,14 @@ impl Panel {
                     arg,
                 )
             }
-        } else if kind == 7 {
-            self.scroll = (self.scroll + (arg * 46.).round() as i32).clamp(0, self.limit);
+        } else if matches!(kind, 7 | 11 | 13) {
+            let delta = arg
+                / match kind {
+                    11 => 46.,
+                    13 => 120.,
+                    _ => 1.,
+                };
+            self.scroll = (self.scroll + (delta * 46.).round() as i32).clamp(0, self.limit);
         }
         if kind == 2 || kind == 8 {
             self.down = None;
@@ -997,12 +1021,19 @@ fn guide_hint(work: &V, name: &str) -> String {
     }
     for rule in work.items("rules") {
         if rule["enabled"] != false
-            && (rule["clip"] == name || rule["stride"]["walk"]["clip"] == name)
+            && (rule["clip"] == name
+                || rule["stride"]["walk"]["clip"] == name
+                || rule
+                    .items("choices")
+                    .iter()
+                    .any(|candidate| candidate == name))
         {
             bindings.push(rule.text("id").into());
         }
     }
-    if bindings.is_empty() {
+    if bindings.is_empty() && work["clipOptions"][name]["previewOnly"] == true {
+        "仅供试播".into()
+    } else if bindings.is_empty() {
         "暂未绑定事件".into()
     } else {
         bindings.join("  ·  ")
@@ -1032,5 +1063,21 @@ fn cursor_name(cursor: &str) -> &'static str {
         "crosshair" => "十字",
         "work" => "跟随作品",
         _ => "系统默认",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guide_hint;
+    use serde_json::json;
+
+    #[test]
+    fn choices_and_preview_only_clips_have_distinct_hints() {
+        let w = json!({"clipOptions":{"c":{"previewOnly":true}},"rules":[
+            {"id":"可选动作","clip":"a","choices":["b"]},
+            {"id":"停用","clip":"d","enabled":false,"choices":["c"]}]});
+        assert_eq!(guide_hint(&w, "b"), "可选动作");
+        assert_eq!(guide_hint(&w, "c"), "仅供试播");
+        assert_eq!(guide_hint(&w, "d"), "暂未绑定事件");
     }
 }

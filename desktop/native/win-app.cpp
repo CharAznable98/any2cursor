@@ -96,11 +96,86 @@ enum Context desktop_context(unsigned flags,const char *excluded){
     return (flags&AVOID_TYPING)&&recently_typing()?TYPING:CLEAR;
 }
 
-void menu_state(bool work,bool pause,bool style){loaded=work;paused=pause;styled=style;}
+
+// A prop gets its own nonactivating surface. Only the draggable part under
+// the pointer receives clicks. Global button events still go to the player.
+static LRESULT CALLBACK prop_proc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
+    if(message==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
+    return DefWindowProcW(hwnd,message,wp,lp);
+}
+void show_prop(const PropDraw *p){
+    static HWND window;
+    static bool interactive;
+    static POINT pos;
+    static const wchar_t name[]=L"Any2Cursor.Prop";
+    if(!p){
+        if(window)DestroyWindow(window);
+        window=nullptr;
+        return;
+    }
+    const bool first=!window;
+    if(first){
+        WNDCLASSW wc={};
+        wc.hInstance=module;wc.lpfnWndProc=prop_proc;wc.lpszClassName=name;
+        wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+        if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return;
+        window=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_LAYERED,
+            name,L"",WS_POPUP,0,0,0,0,nullptr,nullptr,module,nullptr);
+        if(!window)return;
+        interactive=true;
+    }
+    if(interactive!=p->interactive){
+        LONG_PTR ex=GetWindowLongPtrW(window,GWL_EXSTYLE);
+        interactive=p->interactive;
+        SetWindowLongPtrW(window,GWL_EXSTYLE,interactive?(ex&~(LONG_PTR)WS_EX_TRANSPARENT):(ex|WS_EX_TRANSPARENT));
+    }
+    if(!first&&!p->changed){
+        if(pos.x!=p->x||pos.y!=p->y){
+            pos={p->x,p->y};
+            SetWindowPos(window,HWND_TOPMOST,p->x,p->y,0,0,SWP_NOSIZE|SWP_NOACTIVATE);
+        }
+        return;
+    }
+    BITMAPINFO info={};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=p->pixels;info.bmiHeader.biHeight=-p->pixels;
+    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
+    void *dst=nullptr;
+    HDC dc=CreateCompatibleDC(nullptr);
+    HBITMAP dib=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&dst,nullptr,0);
+    bool ok=false;
+    if(dc&&dib&&dst){
+        memcpy(dst,p->data,4u*(size_t)p->pixels*(size_t)p->pixels);
+        HGDIOBJ old=SelectObject(dc,dib);
+        SIZE size={p->side,p->side};
+        POINT origin={};
+        pos={p->x,p->y};
+        BLENDFUNCTION blend={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+        ok=UpdateLayeredWindow(window,nullptr,&pos,&size,dc,&origin,0,&blend,ULW_ALPHA)!=0;
+        SelectObject(dc,old);
+    }
+    if(dib)DeleteObject(dib);
+    if(dc)DeleteDC(dc);
+    if(!ok){DestroyWindow(window);window=nullptr;}
+    else if(first)ShowWindow(window,SW_SHOWNOACTIVATE);
+}
+
+
+static wchar_t propLabel[160];
+void menu_state(bool work,bool pause,bool style,const char *prop){
+    loaded=work;paused=pause;styled=style;
+    propLabel[0]=0;
+    wchar_t *label=prop&&*prop?wide(prop):nullptr;
+    if(label){
+        for(wchar_t *c=label;*c;c++)if(*c==L'&')*c=L'＆';
+        swprintf(propLabel,160,L"扔出或收起%ls",label);
+        free(label);
+    }
+}
 struct Layout {char *data;size_t n,pos;};
 static BOOL CALLBACK monitor(HMONITOR screen,HDC,LPRECT rect,LPARAM arg){
     auto &out=*reinterpret_cast<Layout*>(arg);
-    if(out.pos+192>=out.n)return FALSE;
+    if(out.pos+320>=out.n)return FALSE;
     UINT x=96,y=96;
     if(FAILED(GetDpiForMonitor(screen,MDT_EFFECTIVE_DPI,&x,&y)))x=96;
     MONITORINFOEXW info={};
@@ -110,10 +185,11 @@ static BOOL CALLBACK monitor(HMONITOR screen,HDC,LPRECT rect,LPARAM arg){
     unsigned id=2166136261u;
     if(GetMonitorInfoW(screen,&info)){
         for(const wchar_t *p=info.szDevice;*p;p++)id=(id^*p)*16777619u;
-    }else id=(unsigned)(uintptr_t)screen;
+    }else{id=(unsigned)(uintptr_t)screen;info.rcWork=*rect;}
+    const RECT &w=info.rcWork;
     int n=snprintf(out.data+out.pos,out.n-out.pos,
-        "%s{\"id\":%u,\"x\":%ld,\"y\":%ld,\"width\":%ld,\"height\":%ld,\"scale\":%.6f}",
-        out.pos>1?",":"",id,rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top,x/96.0);
+        "%s{\"id\":%u,\"x\":%ld,\"y\":%ld,\"width\":%ld,\"height\":%ld,\"scale\":%.6f,\"work\":[%ld,%ld,%ld,%ld]}",
+        out.pos>1?",":"",id,rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top,x/96.0,w.left,w.top,w.right,w.bottom);
     if(n>0)out.pos+=n;
     return TRUE;
 }
@@ -213,6 +289,7 @@ static void menu(){
     UINT enabled=loaded?MF_STRING:MF_STRING|MF_GRAYED;
     AppendMenuW(items,MF_STRING,1,L"打开控制面板");
     AppendMenuW(items,enabled,2,L"互动预览…");
+    if(loaded&&*propLabel)AppendMenuW(items,paused?MF_GRAYED:MF_STRING,7,propLabel);
     AppendMenuW(items,MF_SEPARATOR,0,nullptr);
     AppendMenuW(items,enabled,3,paused?L"继续显示角色":L"暂停桌面角色");
     AppendMenuW(items,loaded&&styled?MF_STRING:MF_GRAYED,4,L"恢复系统光标");
@@ -229,6 +306,7 @@ static void menu(){
     if(choice==4)send_text(PANEL,"tray restore");
     if(choice==5)a2c_message("tray quit");
     if(choice==6)show_licenses();
+    if(choice==7)send_text(PANEL,"tray prop");
     dispatch();
 }
 static void dispose(){
