@@ -100,6 +100,28 @@ fn click_retains_pointer_center_size_and_animated_anchor() {
     }
 }
 #[test]
+fn drag_cancel_works_without_a_separate_drag_binding() {
+    for clock in ["frame", "input"] {
+        for preset in [true, false] {
+            let mut w =
+                json!({"recognition":{"dragClock":clock,"dragButton":"middle","dragDistance":6}});
+            if preset {
+                w["events"] = json!({"middleDown":"hand"});
+                w["eventOptions"] = json!({"middleDown":{"cancelOn":["dragStart"]}});
+            } else {
+                w["rules"] = json!([{"id":"lift","when":{"event":"middleDown"},"clip":"hand","cancelOn":["dragStart"]}]);
+            }
+            let mut p = make(w);
+            send(&mut p, MD, 0., 4, 0.);
+            p.input(MOTION, 10., Pt::new(5., 0.), 4, 0., true);
+            assert_eq!(top(&mut p, 10.), "hand");
+            p.input(MOTION, 20., Pt::new(6., 0.), 4, 0., true);
+            assert_eq!(top(&mut p, 20.), "home", "{clock} preset={preset}");
+        }
+    }
+}
+
+#[test]
 fn drag_button_and_release_policy_are_explicit() {
     for (mode, expected) in [("gesture", "start"), ("both", "released")] {
         let mut p = make(json!({

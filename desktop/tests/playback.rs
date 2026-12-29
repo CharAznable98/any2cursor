@@ -179,9 +179,24 @@ fn previews_and_playback_preferences_are_read_only_for_both_works() {
         .collect();
     assert_eq!(keys.len(), 2);
     for key in &keys {
+        // The panel stays in front while the loader replaces the stage.
+        // The platform only sends a message when coverage changes.
+        app.stage.as_mut().unwrap().cover(true);
         finish(&mut app, Action::Switch(key.clone()));
         assert_eq!(app.lib.index.active.as_ref(), Some(key));
         assert_eq!(app.prefs.size, 119);
+        let stage = app.stage.as_mut().unwrap();
+        let press = "800 430\nmiddleDown 800 430 4 0 100";
+        let hidden = stage
+            .tick(&app.screens, &app.prefs, 0, 100., press)
+            .unwrap();
+        assert!(!hidden.draw && hidden.audio.is_none());
+        assert!(hidden.pose.top().looping);
+        stage.cover(false);
+        let visible = stage
+            .tick(&app.screens, &app.prefs, 0, 120., "800 430")
+            .unwrap();
+        assert!(visible.draw && visible.pose.top().looping);
     }
     app.action(Action::Set("position", json!({"mode":"attach"})));
     assert!(app.error && !app.changed());

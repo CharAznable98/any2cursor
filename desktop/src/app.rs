@@ -216,7 +216,11 @@ impl App {
     fn activate(&mut self, a: Asset) {
         self.reset_device = true;
         self.cursor_clip = None;
-        self.stage = Some(Stage::new(a));
+        // Coverage belongs to the window. The shell reports only changes,
+        // so a replacement stage must inherit it until the panel is left.
+        let mut stage = Stage::new(a);
+        stage.cover(self.stage.as_ref().is_some_and(Stage::covered));
+        self.stage = Some(stage);
         self.prefs = self.lib.index.prefs.clone();
         self.page(Page::Home);
         self.configure();

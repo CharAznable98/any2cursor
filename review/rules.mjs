@@ -245,6 +245,7 @@ export function compileProgram(work,history=new Map()){
     const event=rule.when.event,lane=work.clipOptions?.[rule.clip]?.layer??0;
     if(lane&&(rule.play==='loop'||rule.holdPosition||rule.facing))bad(path,'独立骨骼层只支持单次播放，位置和朝向由基础层决定。');
     if(rule.enabled===false)return;
+    if(rule.cancelOn?.includes('dragStart'))needs.add('dragStart');
     const implicit=event==='stop'?['motion']:event==='dragStart'?['release']:[];
     compiled.push({rule,reader,watch,accept,priority,preset,lane,activePriority:rule.activePriority??priority,
       cancelOn:rule.cancelOn??implicit,blockOrbit:rule.blockOrbit??(event==='fastOrbit'),loop:rule.play==='loop',high:false,last:history.get(rule.id)??-Infinity,allowed:false,retry:false});

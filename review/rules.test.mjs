@@ -212,6 +212,19 @@ test('a level still true after higher priority playback can recover, missed impu
   assert.equal(p.tick(1201).event,'idle');
   assert.deepEqual(p.inspect().log.map(x=>x.id),['settle','busy']);
 });
+test('cancelOn observes the drag threshold without requiring a drag animation',()=>{
+  for(const dragClock of ['frame','input'])for(const preset of [true,false]){
+    const opts={cancelOn:['dragStart']};
+    const rules=preset?[]:[bind('lift',event('middleDown'),opts)];
+    const p=player(rules,{recognition:{dragClock,dragButton:'middle',dragDistance:6},
+      ...preset&&{events:{idle:'rest',middleDown:'a'},eventOptions:{middleDown:opts}}});
+    p.input('middleDown',0,point(0));
+    p.input('motion',10,point(5));
+    assert.equal(p.tick(10).event,preset?'middleDown':'lift');
+    p.input('motion',20,point(6));
+    assert.equal(p.tick(20).event,'idle');
+  }
+});
 test('a blocked level that ends while busy is discarded, custom priority survives preset drag',()=>{
   const p=player([
     bind('busy',event('rightDown'),{priority:80,clip:'long'}),

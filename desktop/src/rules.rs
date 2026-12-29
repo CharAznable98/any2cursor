@@ -1025,6 +1025,8 @@ impl Program {
                     _ => 0,
                 }
             };
+            // A cancellation can be the only consumer of the drag recognizer.
+            p.needs |= cancel_on & DRAG_START;
             let choices = r
                 .items("choices")
                 .iter()
