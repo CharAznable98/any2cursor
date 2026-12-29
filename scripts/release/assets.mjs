@@ -1,6 +1,7 @@
 import works from '../../examples/works.json' with {type:'json'};
 import {enforceBudget} from '../../desktop/build/budget.mjs';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {lstat,readdir,readFile} from 'node:fs/promises';
@@ -10,8 +11,18 @@ import {all,appFile,root} from '../../desktop/build/targets.mjs';
 export const staging=join(root,'release/publish');
 export const apps=all.map(appFile);
 export {works};
+export const creator='Any2Cursor-Creator.zip';
 export const sums='SHA256SUMS.txt';
-const files=[...apps,...Object.keys(works)].sort();
+const files=[...apps,...Object.keys(works),creator].sort();
+
+function skillArchive(action,dir){
+  execFileSync(process.platform==='win32'?'python':'python3',
+    ['-I',join(import.meta.dirname,'creator.py'),action,join(dir,creator)],{stdio:'pipe'});
+}
+
+export function packCreator(dir){
+  skillArchive('pack',dir);
+}
 
 async function describe(dir,name){
   const path=join(dir,name);
@@ -27,6 +38,7 @@ async function describe(dir,name){
     else assert.equal(data.subarray(0,2).toString(),'MZ','Expected a standalone executable: '+name);
     hash.update(data);
   }else{
+    if(name===creator)skillArchive('verify',dir);
     for await(const chunk of createReadStream(path))hash.update(chunk);
   }
   return {name,size:stats.size,digest:'sha256:'+hash.digest('hex')};

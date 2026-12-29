@@ -1,0 +1,4 @@
+interface:
+  display_name: "Any2Cursor 桌宠创作"
+  short_description: "一起设计、制作和验证可互动的桌宠，从现有素材继续完成作品"
+  default_prompt: "用 $any2cursor-creator 和我一起创作。先了解我想看到的效果，看看已有素材能用上哪些，再一起决定需要补什么。"
