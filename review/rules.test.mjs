@@ -212,6 +212,17 @@ test('a level still true after higher priority playback can recover, missed impu
   assert.equal(p.tick(1201).event,'idle');
   assert.deepEqual(p.inspect().log.map(x=>x.id),['settle','busy']);
 });
+test('new signals do not take over rule IDs from existing works',()=>{
+  for(const id of ['rightClick','frame','typing','animationEnd','propHeld']){
+    const p=player([bind(id,event('leftDown'))]);
+    p.input('leftDown',0,point(0));
+    assert.equal(p.tick(10).event,id);
+  }
+  for(const id of ['rightClick','typing','scroll','idle']){
+    assert.throws(()=>player([bind(id,event('leftDown'))],
+      {events:{idle:'rest',rightClick:'a',typing:'b'}}),{code:'RULE',path:'/rules/0/id'});
+  }
+});
 test('cancelOn observes the drag threshold without requiring a drag animation',()=>{
   for(const dragClock of ['frame','input'])for(const preset of [true,false]){
     const opts={cancelOn:['dragStart']};

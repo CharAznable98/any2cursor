@@ -100,6 +100,26 @@ fn click_retains_pointer_center_size_and_animated_anchor() {
     }
 }
 #[test]
+fn adding_signals_preserves_existing_rule_names_without_shadowing_presets() {
+    for id in ["rightClick", "frame", "typing", "animationEnd", "propHeld"] {
+        let mut p = make(json!({"rules":[{"id":id,"when":{"event":"leftDown"},"clip":"hand"}]}));
+        send(&mut p, LD, 1., 1, 0.);
+        assert_eq!(top(&mut p, 2.), "hand");
+        assert!(!p.program.rules.iter().find(|r| r.id == id).unwrap().preset);
+        assert_eq!(p.program.needs & signal(id).unwrap(), 0);
+    }
+    for id in ["rightClick", "typing", "scroll", "idle"] {
+        let w = json!({"title":"fixture","model":"model.glb","position":{"mode":"attach"},
+            "events":{"idle":"home","rightClick":"a","typing":"b"},
+            "rules":[{"id":id,"when":{"event":"leftDown"},"clip":"hand"}]});
+        let error = Program::compile(&w, &NAMES.map(str::to_owned))
+            .err()
+            .unwrap();
+        assert!(error.contains(id));
+    }
+}
+
+#[test]
 fn drag_cancel_works_without_a_separate_drag_binding() {
     for clock in ["frame", "input"] {
         for preset in [true, false] {

@@ -1,9 +1,13 @@
-import {events,signals,continuous,loops,priorityOf,defaults} from './events.mjs';
+import {events,continuous,loops,priorityOf,defaults} from './events.mjs';
 import {compileScript} from './script.mjs';
 import {orbitConfig} from './orbit.mjs';
 import {contains} from './region.mjs';
 
 const OFF=0,LEVEL=1,PULSE=2;
+// Only the original 21 presets and seven signals were reserved in 1.0.4.
+// Future events claim a rule ID only when the work binds that preset.
+const reservedIds=new Set([...events.slice(0,21),'motion','scroll','chasing','freeChase',
+  'scrolling','gentleShake','strongShake']);
 const cmp={'>=':(a,b)=>a>=b,'>':(a,b)=>a>b,'<=':(a,b)=>a<=b,'<':(a,b)=>a<b,
   '==':(a,b)=>a===b,'!=':(a,b)=>a!==b};
 const bad=(path,message)=>{throw Object.assign(new Error(message),{path,code:'RULE'});};
@@ -231,7 +235,7 @@ export function compileProgram(work,history=new Map()){
   const compiled=[];
   function add(rule,path,preset){
     if(!preset){
-      if(names.has(rule.id)||Object.hasOwn(signals,rule.id)||rule.id.startsWith('orbit#'))
+      if(names.has(rule.id)||reservedIds.has(rule.id)||Object.hasOwn(work.events,rule.id)||rule.id.startsWith('orbit#'))
         bad(path+'/id','规则名称重复或占用了预设名称。');
       names.add(rule.id);
       if(!rule.clip&&rule.play==='loop')bad(path+'/play','只切换状态的规则应使用单次触发。');

@@ -959,7 +959,14 @@ impl Program {
         for (i, r) in all.iter().enumerate() {
             let preset = i >= work.items("rules").len();
             let id = r.text("id");
-            if !preset && (signal(id).is_some() || id.starts_with("orbit#") || !ids.insert(id)) {
+            // Keep the original 28 reserved signals. New signals must not
+            // invalidate an existing rule ID unless a preset actually uses it.
+            if !preset
+                && (signal(id).is_some_and(|bit| bit <= STRONG)
+                    || work["events"].get(id).is_some()
+                    || id.starts_with("orbit#")
+                    || !ids.insert(id))
+            {
                 return Err(format!("规则名称冲突「{id}」"));
             }
             let (needs, orbits) = (p.needs, p.trackers.len());
