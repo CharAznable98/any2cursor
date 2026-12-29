@@ -8,6 +8,10 @@ on:
         description: Build and capture the native interfaces without publishing
         type: boolean
         default: false
+      intel_mac:
+        description: Use an Intel Mac for UI checks when ARM64 runners are busy
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -83,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
+        os: ["${{ inputs.intel_mac && 'macos-15-intel' || 'macos-15' }}", windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
