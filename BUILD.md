@@ -167,15 +167,22 @@ gh workflow run release.yml
 - 发布任务串行排队，使用本次运行对应的提交。重新运行时优先使用该提交已有的版本，若提交没有版本且不包含最新正式版，则停止发布，避免旧代码成为最新版。
 - 用 `gh workflow run release.yml --ref 分支名 -f verify_only=true` 可以单独构建和检查界面。此模式跳过发布和打标签。运行记录内可以下载两个系统的原生窗口截图。
 - 发布前在 Mac 上挂载两个 DMG，检查 UDRO 格式、架构、签名及「应用程序」链接。复制本机架构的应用，推出镜像后启动。在 Mac 和 Windows x64 上检查首次打开、载入琴音努努和切换到 Midnight 后的文字对齐、按钮位置、预览和 Windows 鼠标进程。截图仅保存在运行记录中。
-- 四个应用包和两个作品包通过校验后，发布任务才会为本次提交创建缺失的 Git 标签。已有标签不会移动。
+- 四个应用包、两个作品包和创作 Skill 通过校验后，发布任务才会为本次提交创建缺失的 Git 标签。已有标签不会移动。
 - 仓库需允许 GitHub Actions 和 GitHub 官方动作。工作流使用本次运行的 `GITHUB_TOKEN`，无需配置个人令牌或签名密钥。
-- 只读构建任务在 Ubuntu 上交叉编译 Windows 和 macOS 的 x64、ARM64 应用，打包琴音努努、Midnight 和 `SHA256SUMS.txt`。只有发布任务申请 `contents: write`。Windows 包没有发布者签名，macOS 包使用临时签名，未经 Apple 公证。
-- 同名草稿会沿用已有标题和说明。新版本使用 `scripts/release/notes.md` 生成下载链接和签名提示。上传后再次核对标签指向和七个附件的大小、SHA-256，全部符合才公开。
+- 只读构建任务在 Ubuntu 上交叉编译 Windows 和 macOS 的 x64、ARM64 应用，分别打包琴音努努、Midnight 和 `Any2Cursor-Creator.zip`，生成 `SHA256SUMS.txt`。只有发布任务申请 `contents: write`。Windows 包没有发布者签名，macOS 包使用临时签名，未经 Apple 公证。
+- 同名草稿会沿用已有标题和说明。新版本使用 `scripts/release/notes.md` 生成下载链接和签名提示。上传后再次核对标签指向和八个附件的大小、SHA-256，全部符合才公开。
 - 中途失败时，在 Actions 的原运行记录中选择 **Re-run failed jobs**。若构建产物已过期，选择 **Re-run all jobs**。重跑会复用草稿中校验相符的附件，替换同名的损坏或未完成附件。遇到额外附件、多个同名草稿或标签移动时会停止。已公开的版本会跳过，修订时请用新标签。
 
 ### 本地检查发布包
 
-从完整仓库根目录执行。先按上文安装两份依赖和跨平台工具链。以下命令只在本机生成文件，不创建标签或发布版本。
+创作 Skill 独立分发。发布检查需要 Python 3.10+，只用标准库。新增或移除 Skill 文件时同步更新 `scripts/release/creator.py` 的文件列表。在仓库根目录可以单独打包，指定一个尚不存在的输出文件。
+
+```sh
+python3 scripts/release/creator.py pack Any2Cursor-Creator.zip
+python3 scripts/release/creator.py verify Any2Cursor-Creator.zip
+```
+
+完整构建时先按上文安装两份依赖和跨平台工具链。以下命令只在本机生成文件，不创建标签或发布版本。
 
 ```sh
 node --test scripts/release/*.test.mjs

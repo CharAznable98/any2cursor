@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {nextVersion} from './next-version.mjs';
 import {createHash} from 'node:crypto';
 import {releaseVersion} from '../../desktop/build/version.mjs';
-import {apps,works,checksums,describeFiles,verifyAssets,sums} from './assets.mjs';
+import {apps,works,creator,packCreator,checksums,describeFiles,verifyAssets,sums} from './assets.mjs';
 import {github,publish} from './publish.mjs';
 
 test('application versions and release tags are identical plain numeric triples',()=>{
@@ -53,17 +53,19 @@ test('Git history starts at 1.0.0, increments numerically, and pins retries to t
 });
 
 const repo='example/any2cursor',commit='a'.repeat(40);
-const names=[...apps,...Object.keys(works),sums].sort();
+const names=[...apps,...Object.keys(works),creator,sums].sort();
 
 async function files(t){
   const dir=await mkdtemp(join(tmpdir(),'a2c-release-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   for(const name of names){
+    if(name===creator||name===sums)continue;
     let bytes=Buffer.from('bytes of '+name);
     if(name.endsWith('.dmg'))bytes=Buffer.concat([bytes,Buffer.from('koly'),Buffer.alloc(508)]);
     if(name.endsWith('.exe'))bytes=Buffer.concat([Buffer.from('MZ'),bytes]);
     await writeFile(join(dir,name),bytes);
   }
+  packCreator(dir);
   await writeFile(join(dir,sums),checksums(await describeFiles(dir)));
   return dir;
 }
@@ -85,7 +87,22 @@ test('the staging directory must contain exactly the intended, unmodified files'
   }
 });
 
-test('ZIPs are for works only, including when a file has been renamed',async t=>{
+test('the Skill is reproducible and an unrelated ZIP cannot replace it',async t=>{
+  const dir=await files(t);
+  const path=join(dir,creator);
+  const first=await readFile(path);
+  assert.ok((await readFile(join(dir,sums),'utf8')).includes('  '+creator+'\n'));
+  await rm(path);
+  packCreator(dir);
+  assert.deepEqual(await readFile(path),first);
+  await rm(path);
+  execFileSync(process.platform==='win32'?'python':'python3',
+    ['-I','-m','zipfile','-c',path,'manifest.json','model.glb'],
+    {cwd:join(import.meta.dirname,'../../examples/midnight')});
+  await assert.rejects(describeFiles(dir),/Unexpected or missing Skill files/);
+});
+
+test('desktop applications must be direct EXEs and DMGs, even if a ZIP is renamed',async t=>{
   const dir=await files(t);
   for(const name of apps){
     const path=join(dir,name);
@@ -96,7 +113,7 @@ test('ZIPs are for works only, including when a file has been renamed',async t=>
   }
   const readme=await readFile(new URL('../../README.md',import.meta.url),'utf8');
   const links=[...readme.matchAll(/\/releases\/latest\/download\/([\w.-]+)/g)].map(match=>match[1]);
-  assert.deepEqual(links.sort(),[...apps,...Object.keys(works)].sort());
+  assert.deepEqual(links.sort(),names);
 });
 
 // Exercise the real HTTP request construction without using a network or credentials.
@@ -172,7 +189,7 @@ test('stable tags start as drafts and publish only after every upload',async t=>
   assert.equal(release.target_commitish,commit);
   assert.equal(release.name,'Any2Cursor 1.2.3');
   assert.match(release.body,/签名提示/);
-  assert.doesNotMatch(release.body,/测试|离线版|「体验|{{|Any2Cursor-[^/\s)]+\.zip|Mac 解压/);
+  assert.doesNotMatch(release.body.replaceAll(creator,''),/测试|离线版|「体验|{{|Any2Cursor-[^/\s)]+\.zip|Mac 解压/);
   for(const name of names)assert.ok(release.body.includes(repo+'/releases/download/1.2.3/'+name));
   assert.equal(state.writes.at(-1),'PATCH /releases/42');
 });

@@ -2,9 +2,15 @@
 
 Any2Cursor 封装了鼠标追踪、事件识别、实时渲染和动画控制等底层能力，支持不同造型、不同骨骼结构的 3D 模型。
 
-在应用里导入、切换和预览作品，调整显示大小、音量和帧率。想制作自己的桌宠，可以在 [manifest.json](https://github.com/{{repository}}/blob/{{tag}}/desktop/README.md#导入自己的模型) 里设置跟随方式、点击区域、动画和音效。
+## 和 Agent 一起做桌宠
 
-**从旧版升级**　作品库和播放偏好会保留。应用里不再提供互动编辑器。以前在应用里改过互动，可以按[使用指南](https://github.com/{{repository}}/blob/{{tag}}/desktop/README.md#我的作品存在哪里)取出原配置，修改后重新导入。
+把点子、参考图、3D 模型或已有作品交给 Agent。一起定下想看到的动作，再让它制作模型和动画、配置互动，最后交给你能直接导入的作品 ZIP。
+
+[把这段安装说明发给 Agent](https://github.com/{{repository}}/blob/{{tag}}/README.md#和-agent-一起做桌宠) · [下载创作 Skill](https://github.com/{{repository}}/releases/download/{{tag}}/Any2Cursor-Creator.zip) · [手动配置作品](https://github.com/{{repository}}/blob/{{tag}}/desktop/README.md#导入自己的模型)
+
+Skill 装在助手里。只想玩现成的桌宠，下载下面的应用和角色就够了。
+
+**从旧版升级**　作品库和播放偏好会保留。以前在应用里改过互动，可以按[使用指南](https://github.com/{{repository}}/blob/{{tag}}/desktop/README.md#我的作品存在哪里)取出原配置，修改后重新导入。
 
 ## 先下载应用
 

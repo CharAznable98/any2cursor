@@ -8,7 +8,7 @@ Any2Cursor 封装了鼠标追踪、事件识别、实时渲染和动画控制等
 
 [![琴音努努追着指针跑，停下来让你摸头，再挥手打招呼](media/companions.gif)](media/any2cursor.mp4?raw=true)
 
-**[看 26 秒动作演示](media/any2cursor.mp4?raw=true)** · [使用指南](desktop/README.md) · [历史版本](https://github.com/CharAznable98/any2cursor/releases)
+**[看 26 秒动作演示](media/any2cursor.mp4?raw=true)** · [使用指南](desktop/README.md) · [和 Agent 一起做桌宠](#和-agent-一起做桌宠) · [历史版本](https://github.com/CharAznable98/any2cursor/releases)
 
 ## 下载
 
@@ -47,6 +47,35 @@ Windows 应用没有发布者签名，Mac 应用采用临时签名，未经 Appl
 按 **Ctrl + Alt + Shift + A** 暂停或继续。Mac 用 **Control + Option + Shift + A**。
 
 关掉面板后，角色会留在桌面。要重新打开面板或退出应用，点 Windows 系统托盘或 Mac 菜单栏里的 Any2Cursor 图标。
+
+## 和 Agent 一起做桌宠
+
+有一个点子就能开始。你也可以发参考图、3D 模型或已有的作品 ZIP。Agent 会先和你商量想看到的效果，沿用满意的部分，补齐造型、动画和互动，再回放检查，打包成能直接导入的作品。
+
+**安装到当前项目**　把这段话发给 Codex 或其他支持 Agent Skills 的助手。
+
+```text
+请按这份 README 中「给 Agent 的安装说明」，把 any2cursor-creator 安装到当前项目并确认可以调用。
+https://raw.githubusercontent.com/CharAznable98/any2cursor/main/README.md
+```
+
+<details>
+<summary>给 Agent 的安装说明</summary>
+
+1. 下载同一正式版的 [Any2Cursor-Creator.zip](https://github.com/CharAznable98/any2cursor/releases/latest/download/Any2Cursor-Creator.zip) 和 [SHA256SUMS.txt](https://github.com/CharAznable98/any2cursor/releases/latest/download/SHA256SUMS.txt)。核对 ZIP 的 SHA-256，匹配后解压到临时目录。已有可信的源码副本时，也可直接使用 [skills/any2cursor-creator](skills/any2cursor-creator/)。
+2. 将整个 `any2cursor-creator` 文件夹复制到项目根目录下的 Skill 目录。Codex 用 `.agents/skills/`，Claude Code 用 `.claude/skills/`。目录已存在时先比对，相同则复用，有本地改动时保留并告知用户。
+3. 以 Codex 为例，检查 `.agents/skills/any2cursor-creator/SKILL.md`，同级应有 `agents/`、`references/` 和 `scripts/`。在助手的 Skill 列表中确认 `any2cursor-creator` 可用。若需要重新加载，提示用户在当前项目新开会话。安装 Skill 无需安装建模或构建工具。
+
+</details>
+
+**开始创作**　在同一个项目里，试着这样对 Codex 说。
+
+```text
+$any2cursor-creator 我想做一颗胆小的小行星，身边有一圈碎石。
+先和我讨论它受惊时会怎么动，等我确认后再做。
+```
+
+选好方向后，可以接着说「让碎石挡住脸，留条缝偷看。按中键才触发，鼠标经过时别吓到它。先给我看段小样」。满意后让 Agent 打包，把**作品 ZIP** 直接拖进 Any2Cursor。Skill 装在助手里，无需导入播放器。
 
 ## 换成自己的角色
 
