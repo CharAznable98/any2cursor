@@ -220,119 +220,156 @@ pub struct Asset {
     pub bytes: Arc<Vec<u8>>,
     pub id: String,
     pub model: Arc<Model>,
-    pub work: Value,
-    // Pre-native libraries hashed the file with its original JSON key order.
-    // Only an unmodified import can match that digest.
-    source_manifest: Option<String>,
+    pub media: Arc<crate::media::Media>,
+    work: Value,
+    // Preserve the author's bytes, including whitespace, numeric precision
+    // and pre-native key order. Only the in-memory view is migrated.
+    source_manifest: Arc<[u8]>,
     pub layers: Vec<Vec<bool>>,
+    pub anchors: Vec<usize>,
+    pub needs: u64,
     pub(crate) rig: Arc<crate::rig::Plan>,
 }
 impl Asset {
     /// Each consumer has independent animation history, sharing only the
     /// immutable model and its precompiled work configuration.
+    pub fn cursor_config(&self, p: &Prefs, clip: Option<usize>) -> (i32, Vec<u8>) {
+        let work = &self.work;
+        let cursor = clip
+            .and_then(|i| self.model.names.get(i))
+            .and_then(|k| work["clipOptions"][k].get("cursor"))
+            .unwrap_or(&work["cursor"]);
+        if p.pointer == "work" {
+            if let Some(pointer) = self.media.pointers.get(cursor.text("file")) {
+                let mut data = Vec::with_capacity(4098);
+                for i in 0..2 {
+                    data.push(cursor["hotspot"][i].as_u64().unwrap_or(16) as u8);
+                }
+                data.extend(&pointer.bgra);
+                return (3, data);
+            }
+        }
+        let style = if p.pointer == "work" {
+            cursor.as_str().unwrap_or("system")
+        } else {
+            &p.pointer
+        };
+        (
+            match style {
+                "amber" => 1,
+                "crosshair" => 2,
+                _ => 0,
+            },
+            Vec::new(),
+        )
+    }
+    pub fn native_flags(&self) -> i32 {
+        use crate::rules::{BUSY, TYPING, VOLUME};
+        let rec = &self.work["recognition"];
+        16 * i32::from(self.needs & BUSY != 0)
+            + 32 * i32::from(self.needs & VOLUME != 0)
+            + 64 * i32::from(self.needs & TYPING != 0)
+            + 256 * i32::from(rec["wheelAxis"] == "x")
+    }
     pub fn animator(&self) -> crate::animation::Animator {
         crate::animation::Animator::configured(&self.model, &self.rig)
     }
-    pub fn load(bytes: Vec<u8>, json: Option<&[u8]>, name: &str) -> Result<Self> {
-        let manifest = json.map(manifest::decode).transpose()?;
+    pub fn load(bytes: Vec<u8>, json: &[u8]) -> Result<Self> {
+        Self::resolve(bytes, json, None)
+    }
+    fn resolve(mut bytes: Vec<u8>, json: &[u8], dir: Option<&Path>) -> Result<Self> {
+        let work = manifest::decode(json)?;
+        let media = Arc::new(crate::media::Media::prepare(&mut bytes, &work, dir)?);
         let model = Model::load(&bytes)?;
-        let w = manifest.unwrap_or_else(|| manifest::blank(name, &model.names[0]));
-        let layers = Self::check(&model, &w)?;
-        let rig = crate::rig::Plan::compile(&model, &w)?;
+        let program = Program::compile(&work, &model.names)?;
+        let mut anchors = Vec::with_capacity(program.anchors.len());
+        for key in &program.anchors {
+            let mut found = model
+                .order
+                .iter()
+                .copied()
+                .filter(|&i| model.nodes[i].name == *key);
+            match (found.next(), found.next()) {
+                (Some(node), None) => anchors.push(node),
+                _ => return Err(format!("region/node · 需要场景内唯一的节点「{key}」")),
+            }
+        }
+        let layers = model.layers(&work)?;
+        let rig = crate::rig::Plan::compile(&model, &work)?;
         Ok(Self {
             id: hash(&bytes),
-            source_manifest: json.map(hash),
+            media,
+            anchors,
+            needs: program.needs,
+            source_manifest: json.into(),
             bytes: Arc::new(bytes),
             model: Arc::new(model),
-            work: w,
+            work,
             layers,
             rig,
         })
     }
-    fn check(model: &Model, w: &Value) -> Result<Vec<Vec<bool>>> {
-        manifest::encode(w)?;
-        Program::compile(w, &model.names)?;
-        model.layers(w)
+    /// This validated view and the animation plan must describe the same file.
+    /// A different configuration is loaded as another asset.
+    pub fn sound(&self, clip: usize, volume: u8, elapsed: f64) -> Vec<u8> {
+        let s = &self.work["clipOptions"][&self.model.names[clip]]["sound"];
+        if let Some(sample) = self.media.samples.get(s.text("file")) {
+            sample.play(s, volume, elapsed)
+        } else {
+            crate::audio::chime(s, volume, elapsed)
+        }
     }
-    pub fn edited(&self, w: Value) -> Result<Self> {
-        let layers = Self::check(&self.model, &w)?;
-        let rig = crate::rig::Plan::compile(&self.model, &w)?;
-        Ok(Self {
-            bytes: self.bytes.clone(),
-            id: self.id.clone(),
-            source_manifest: None,
-            model: self.model.clone(),
-            work: w,
-            layers,
-            rig,
-        })
+    pub fn work(&self) -> &Value {
+        &self.work
+    }
+    pub fn manifest_bytes(&self) -> &[u8] {
+        &self.source_manifest
     }
     pub fn from_zip(data: &[u8]) -> Result<Self> {
         let (bytes, json) = archive::unpack(data)?;
-        Self::load(bytes, Some(&json), "")
+        Self::load(bytes, &json)
     }
     pub fn import(paths: &[PathBuf]) -> Result<Self> {
-        let find = |ext: &str| {
-            paths
-                .iter()
-                .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)))
-        };
-        if paths.len() == 1 {
-            if let Some(path) = find("zip") {
-                return Self::from_zip(&read(path, MAX_ZIP)?);
-            }
-            if paths[0].is_dir() {
-                directory(&paths[0])?;
-                return Self::import(&[paths[0].join("model.glb"), paths[0].join("manifest.json")]);
-            }
+        const PAIR: &str = "请导入作品 ZIP，或同时选择 GLB 模型和 manifest.json。";
+        fn extension(path: &Path, ext: &str) -> bool {
+            path.extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case(ext))
         }
-        if let Some(p) = find("glb") {
-            let json = find("json");
-            if paths.len() == 1 + usize::from(json.is_some()) {
-                let meta = json.map(|path| read(path, MAX_MANIFEST)).transpose()?;
-                return Self::load(
-                    read(p, MAX_MODEL)?,
-                    meta.as_deref(),
-                    p.file_stem().and_then(|s| s.to_str()).unwrap_or(""),
+        fn pair(model: &Path, manifest: &Path) -> Result<Asset> {
+            if !manifest.try_exists().map_err(error)? || !model.try_exists().map_err(error)? {
+                return Err(
+                    "作品缺少文件，请将 model.glb 和 manifest.json 放在同一文件夹。".into(),
                 );
             }
+            let json = read(manifest, MAX_MANIFEST)?;
+            Asset::resolve(read(model, MAX_MODEL)?, &json, manifest.parent())
         }
-        Err("请选择一个作品 ZIP，或一个 GLB 和可选的 JSON 清单。".into())
-    }
-    pub fn export(&self, path: &Path, kind: &str) -> Result<PathBuf> {
-        let json = manifest::encode(&self.work)?;
-        match kind {
-            "zip" => write(path, &archive::pack(&self.bytes, &json)?)?,
-            "json" => write(path, &json)?,
-            "glb" => write(path, &self.bytes)?,
-            "folder" => {
-                directory(path)?;
-                for i in 1..10000 {
-                    let dir = path.join(if i == 1 {
-                        "Any2Cursor".to_owned()
-                    } else {
-                        format!("Any2Cursor-{i}")
-                    });
-                    match fs::create_dir(&dir) {
-                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                        Err(e) => return Err(error(e)),
-                        _ => (),
-                    }
-                    let glb = dir.join("model.glb");
-                    if let Err(e) = write(&glb, &self.bytes)
-                        .and_then(|_| write(&dir.join("manifest.json"), &json))
-                    {
-                        let _ = fs::remove_file(glb);
-                        let _ = fs::remove_dir(dir);
-                        return Err(e);
-                    }
-                    return Ok(dir);
-                }
-                return Err("请在其他文件夹中导出。".into());
+        match paths {
+            [one] if one.is_dir() => {
+                directory(one)?;
+                pair(&one.join("model.glb"), &one.join("manifest.json"))
             }
-            _ => return Err("未知导出格式。".into()),
+            [one] if extension(one, "zip") => Self::from_zip(&read(one, MAX_ZIP)?),
+            // Resolve only the standard filenames in the selected directory.
+            // A manifest can never choose a filesystem path for the player.
+            [one]
+                if one
+                    .file_name()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("manifest.json")) =>
+            {
+                pair(&one.with_file_name("model.glb"), one)
+            }
+            [one]
+                if one
+                    .file_name()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("model.glb")) =>
+            {
+                pair(one, &one.with_file_name("manifest.json"))
+            }
+            [a, b] if extension(a, "glb") && extension(b, "json") => pair(a, b),
+            [a, b] if extension(b, "glb") && extension(a, "json") => pair(b, a),
+            _ => Err(PAIR.into()),
         }
-        Ok(path.to_owned())
     }
 }
 
@@ -390,6 +427,7 @@ impl Index {
         Ok(())
     }
 }
+#[derive(Clone)]
 pub struct Library {
     pub path: PathBuf,
     pub index: Index,
@@ -472,13 +510,13 @@ impl Library {
         if hash(&bytes) != e.model {
             return Err("本地模型不完整，请重新导入。".into());
         }
-        Asset::load(bytes, Some(&json), "")
+        Asset::load(bytes, &json)
     }
     fn commit(&mut self, next: Index) -> Result<()> {
         next.check()?;
         let data = serde_json::to_vec(&next).map_err(|_| INVALID)?;
         if data.len() > LIMIT {
-            return Err("作品库已满，请先导出并移除不常用的作品。".into());
+            return Err("作品库已满，请先移除不常用的作品。".into());
         }
         self.prepare()?;
         let index = self.path.join(INDEX);
@@ -518,47 +556,51 @@ impl Library {
             ..self.index.clone()
         })
     }
-    pub fn save(&mut self, asset: &Asset, id: Option<&str>, prefs: Prefs) -> Result<()> {
-        let json = manifest::encode(&asset.work)?;
-        let manifest = hash(&json);
+    /// Selecting a work changes only the index. Playback never writes to a
+    /// model or serializes a manifest, even when loading a legacy library.
+    pub fn select(&mut self, key: &str) -> Result<()> {
+        if self.index.active.as_deref() == Some(key) {
+            return Ok(());
+        }
+        if !self.index.entries.iter().any(|entry| entry.key == key) {
+            return Err(MISSING.into());
+        }
+        self.commit(Index {
+            active: Some(key.to_owned()),
+            ..self.index.clone()
+        })
+    }
+
+    pub fn add(&mut self, asset: &Asset) -> Result<()> {
+        if hash(&asset.bytes) != asset.id {
+            return Err("模型数据发生变化。".into());
+        }
+        let json = asset.manifest_bytes();
+        let digest = hash(json);
         let mut next = self.index.clone();
-        let old = match id {
-            Some(key) => Some(
+        // Earlier native players stored reserialized JSON. Re-importing the
+        // original work should keep its key, not duplicate the entry.
+        let canonical = manifest::encode(&asset.work).ok().map(|v| hash(&v));
+        let same = next
+            .entries
+            .iter()
+            .position(|e| e.model == asset.id && e.manifest == digest)
+            .or_else(|| {
                 next.entries
                     .iter()
-                    .position(|e| e.key == key && e.model == asset.id)
-                    .ok_or(MISSING)?,
-            ),
-            None => next
-                .entries
-                .iter()
-                .position(|e| e.model == asset.id && e.manifest == manifest)
-                .or_else(|| {
-                    let original = asset.source_manifest.as_ref()?;
-                    next.entries
-                        .iter()
-                        .position(|e| e.model == asset.id && e.manifest == *original)
-                }),
-        };
-        let key = old.map_or_else(uuid, |i| next.entries[i].key.clone());
-        let entry = Entry::new(key.clone(), asset.id.clone(), &json, &asset.work);
+                    .position(|e| e.model == asset.id && Some(&e.manifest) == canonical.as_ref())
+            });
+        let key = same.map_or_else(uuid, |i| next.entries[i].key.clone());
+        let entry = Entry::new(key.clone(), asset.id.clone(), json, &asset.work);
         self.prepare()?;
-        if id.is_none() {
-            if hash(&asset.bytes) != asset.id {
-                return Err("模型数据发生变化。".into());
-            }
-            write(&self.model(&asset.id), &asset.bytes)?;
-        }
-        if id.is_none() || old.is_none_or(|i| next.entries[i].manifest != manifest) {
-            write(&self.manifest(&manifest), &json)?
-        }
-        if let Some(i) = old {
+        write(&self.model(&asset.id), &asset.bytes)?;
+        write(&self.manifest(&digest), json)?;
+        if let Some(i) = same {
             next.entries[i] = entry
         } else {
             next.entries.push(entry)
         }
         next.active = Some(key);
-        next.prefs = prefs;
         self.commit(next)
     }
     pub fn remove(&mut self, id: &str) -> Result<()> {

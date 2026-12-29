@@ -4,6 +4,8 @@ use crate::{motion::*, rules::*, Fields, Result};
 use glam::DVec2 as Pt;
 use serde_json::Value;
 use std::collections::VecDeque;
+// Longer gaps are resumptions, not continuous frames of motion.
+const MAX_STEP_MS: f64 = 200.;
 const NEVER: f64 = f64::NEG_INFINITY;
 const EPS: f64 = 1e-6;
 
@@ -71,6 +73,7 @@ pub struct Track {
     pub phase: Option<f64>,
     pub mirror: bool,
     pub face: Facing,
+    pub offset: f64,
 }
 impl Track {
     pub fn manual(clip: usize, started: f64, looping: bool) -> Self {
@@ -87,18 +90,37 @@ impl Track {
 pub struct Pose {
     pub base: Track,
     pub overlay: Option<Track>,
+    pub layers: [Option<Track>; 4],
     pub yaw: f64,
     pub motion: Feedback,
 }
 impl Pose {
     pub fn top(self) -> Track {
+        // Independent local layers never own the body facing or mirror.
         self.overlay.unwrap_or(self.base)
     }
 }
-#[derive(Clone, Copy)]
-struct Press {
+const DOWN: [u64; 3] = [LD, RD, MD];
+const UP: [u64; 3] = [LU, RU, MU];
+const CLICKS: [u64; 3] = [CLICK, RIGHT_CLICK, MIDDLE_CLICK];
+const DOUBLES: [u64; 3] = [DOUBLE, RIGHT_DOUBLE, MIDDLE_DOUBLE];
+const LONGS: [u64; 3] = [LONG, RIGHT_LONG, MIDDLE_LONG];
+#[derive(Clone, Debug)]
+pub struct Hit {
+    pub at: f64,
+    pub button: u8,
+    pub point: Pt,
+    pub delta: Pt,
+    pub size: f64,
+    pub anchors: Vec<Pt>,
+}
+struct Pending {
     at: f64,
-    p: Pt,
+    hit: Hit,
+}
+struct Press {
+    hit: Hit,
+    at: f64,
     drag: bool,
     long: bool,
 }
@@ -111,23 +133,113 @@ struct Gait {
 }
 #[derive(Clone, Copy)]
 struct Active {
+    fresh: bool,
     play: Track,
     end: f64,
+    button: u8,
+    owner: u8,
+    phase: Option<f32>,
+}
+impl Active {
+    fn elapsed(self, now: f64, length: f64) -> f64 {
+        self.phase.map_or_else(
+            || (now + length - self.end).max(0.),
+            |s| f64::from(s) * 1000.,
+        )
+    }
+    /// Frame clocks integrate one single-precision step per simulation tick.
+    /// Keep the rendered marker pinned, including on the contact frame.
+    fn sample(&mut self, seconds: f32, length: f64, marker: Option<f64>) -> Option<f64> {
+        let phase = self.phase.as_mut()?;
+        let limit = (length / 1000.) as f32;
+        let hold = marker.map(|ms| (ms / 1000.) as f32);
+        if let Some(stop) = hold.filter(|value| *phase > *value) {
+            *phase = stop;
+        } else {
+            *phase = (*phase + seconds).min(limit);
+        }
+        if let Some(stop) = hold.filter(|value| *phase >= *value) {
+            if *phase >= limit {
+                *phase = stop;
+            }
+            return marker;
+        }
+        Some(f64::from(*phase) * 1000.)
+    }
 }
 #[derive(Clone, Copy)]
 struct Policy {
     interrupt: Interrupt,
     layer: bool,
+    hold_button: u8,
+    reenter: f64,
+    interrupt_distance: Option<f64>,
     motion: ClipMotion,
 }
+/// Optional, bounded records for external replay. Rule bits refer to the
+/// compiled order, including fully expanded presets. No host input is logged.
+#[derive(Debug)]
+pub struct Evaluation {
+    pub at: f64,
+    pub events: u64,
+    pub matched: u128,
+    pub candidates: u128,
+    pub selected: u128,
+    pub blocked: u128,
+    pub entered: u128,
+    pub cooling: u128,
+    pub held: u8,
+    pub hit: Option<Hit>,
+    pub before: String,
+    pub after: String,
+    pub finished: Option<usize>,
+    pub metrics: [f64; METRICS.len()],
+}
 pub struct Player {
+    pub trace: Option<Vec<Evaluation>>,
     pub pos: Position,
     pub size: f64,
+    viewport: Option<(f64, f64)>,
     pub center: Pt,
     pub yaw: f64,
     pub program: Program,
     pub state: String,
-    pub metrics: [f64; 27],
+    pub metrics: [f64; METRICS.len()],
+    pub anchors: Vec<Pt>,
+    pub seed: u32,
+    pub busy: bool,
+    busy_until: f64,
+    busy_timeout: f64,
+    busy_release: f64,
+    volume_threshold: f64,
+    pub prop: Option<crate::prop::Reading>,
+    pub system_volume: f64,
+    epoch: f64,
+    last_key: f64,
+    finished: Option<usize>,
+    click_hit: Option<Hit>,
+    drag_button: usize,
+    drag_cancel: f64,
+    drag_always: bool,
+    drag_above: bool,
+    drag_frame: bool,
+    double_distance: f64,
+    immediate: bool,
+    idle_distance: f64,
+    inactive_block: u8,
+    // Elapsed idle and quiet seconds at the previous frame, if sampled.
+    idle_frame: Option<[f64; 2]>,
+    idle_reset: u64,
+    wheel_combined: bool,
+    frame_priority: bool,
+    scroll_frame: bool,
+    both: bool,
+    at_press: bool,
+    wheel_x: bool,
+    wheel_both: bool,
+    pub steps: bool,
+    blocked_shake: u8,
+    lanes: [Option<Active>; 4],
     pub log: VecDeque<(f64, usize)>,
     pub durations: Vec<f64>,
     original: Program,
@@ -165,10 +277,8 @@ pub struct Player {
     turn: f64,
     held: u8,
     button_at: [f64; 3],
-    press: Option<Press>,
-    pending: Option<(f64, Pt)>,
-    right: bool,
-    middle: bool,
+    press: [Option<Press>; 3],
+    pending: [Option<Pending>; 3],
     next_due: f64,
     active: Option<Active>,
     base_id: Option<usize>,
@@ -187,6 +297,7 @@ pub struct Player {
     scroll_delta: f64,
     scroll_phase: f64,
     last_top: Option<(usize, f64)>,
+    frame_radius: Option<(f64, f64)>,
 }
 impl Player {
     pub fn new(
@@ -206,20 +317,28 @@ impl Player {
             return Err("播放器参数无效".into());
         }
         let program = Program::compile(w, names)?;
-        let cadence = Cadence::new(w, &program);
+        let cadence = Cadence::new(w, &program, durations);
         let shake = (program.needs & (GENTLE | STRONG) != 0).then(|| Shake::new(w));
         let policies = names
             .iter()
             .enumerate()
             .map(|(i, k)| {
                 let o = &w["clipOptions"][k];
-                let motion = ClipMotion::parse(&w["motion"]["clips"][k]);
-                if motion.hold.is_some_and(|hold| hold >= durations[i]) {
-                    return Err(format!("「{k}」的按住时间点应在片段结束前"));
-                }
+                let clip = &w["motion"]["clips"][k];
+                ClipMotion::validate(clip, k, durations[i])?;
+                let motion = ClipMotion::parse(clip);
                 Ok(Policy {
                     motion,
-                    layer: o.get("bones").is_some(),
+                    hold_button: match clip.text("holdButton") {
+                        "any" => 7,
+                        "left" => 1,
+                        "right" => 2,
+                        "middle" => 4,
+                        _ => 0,
+                    },
+                    interrupt_distance: o["interruptDistance"].as_f64(),
+                    reenter: clip.num("reenterMs", 0.),
+                    layer: o.get("bones").is_some() || o.get("nodes").is_some(),
                     interrupt: match o.text("interrupt") {
                         "input" => Interrupt::Input,
                         "move" => Interrupt::Move,
@@ -230,12 +349,70 @@ impl Player {
             })
             .collect::<Result<Vec<_>>>()?;
         let rec = &w["recognition"];
+        let dynamics = Motion::new(w);
         let init = w["initialState"].as_str().unwrap_or("默认").to_owned();
+        let mask = |v: &Value, default| {
+            v.as_array().map_or(default, |items| {
+                items.iter().fold(0, |m, item| {
+                    m | button(item.as_str().unwrap_or("")).unwrap_or(0)
+                })
+            })
+        };
         Ok(Self {
             pos: Position::from_work(w),
+            viewport: None,
             size,
             center: origin,
-            yaw: 0.,
+            yaw: dynamics.gaze,
+            anchors: vec![Pt::NAN; program.anchors.len()],
+            seed: crate::schedule::seed(),
+            trace: None,
+            prop: None,
+            busy: false,
+            system_volume: f64::NAN,
+            epoch: at,
+            last_key: at,
+            finished: None,
+            click_hit: None,
+            drag_button: match rec.text("dragButton") {
+                "right" => 1,
+                "middle" => 2,
+                _ => 0,
+            },
+            drag_cancel: rec.num("dragCancelPriority", BUTTON_PRIORITY),
+            drag_always: rec["dragMode"] == "always",
+            drag_above: rec["dragThreshold"] == "above",
+            drag_frame: rec["dragClock"] == "frame",
+            double_distance: rec.num("doubleClickDistance", rec.num("dragDistance", 6.)),
+            immediate: rec["singleClick"] == "immediate",
+            idle_distance: rec.num("idleDistance", 0.),
+            idle_reset: rec["idleResetOn"].as_array().map_or(u64::MAX, |items| {
+                items.iter().fold(0, |mask, v| {
+                    mask | match v.as_str() {
+                        Some("motion") => MOTION,
+                        Some("press") => LD | RD | MD,
+                        Some("release") => LU | RU | MU,
+                        Some("wheel") => WHEEL | HORIZONTAL,
+                        _ => 0,
+                    }
+                })
+            }),
+            wheel_combined: rec["wheelMode"] == "both",
+            frame_priority: rec["entryPriorityUntil"] == "frame",
+            scroll_frame: false,
+            both: rec["releaseMode"] == "both",
+            at_press: rec["clickPosition"] == "press",
+            wheel_x: rec["wheelAxis"] == "x",
+            wheel_both: rec["wheelAxis"] == "both",
+            busy_until: NEVER,
+            busy_timeout: rec.num("busyTimeoutMs", 12000.),
+            busy_release: rec.num("busyReleaseMs", 800.),
+            volume_threshold: rec.num("volumeThreshold", 0.004),
+            steps: rec["wheelUnits"] == "steps",
+            blocked_shake: mask(&rec["shake"]["blockedBy"], 1),
+            inactive_block: mask(&rec["inactiveBlockedBy"], 7),
+            idle_frame: (rec["idleClock"] == "frame").then_some([0.; 2]),
+            lanes: [None; 4],
             original: program.clone(),
             program,
             policies,
@@ -273,10 +450,8 @@ impl Player {
             turn: f64::NAN,
             held: 0,
             button_at: [0.; 3],
-            press: None,
-            pending: None,
-            right: false,
-            middle: false,
+            press: [None, None, None],
+            pending: [None, None, None],
             next_due: f64::INFINITY,
             active: None,
             base_id: None,
@@ -287,7 +462,7 @@ impl Player {
             step: 0.,
             phase_at: at,
             gait: None,
-            motion: Motion::new(w),
+            motion: dynamics,
             cadence,
             camera: Camera::parse(w),
             shake,
@@ -295,10 +470,51 @@ impl Player {
             scroll_delta: 0.,
             scroll_phase: 0.,
             last_top: None,
-            metrics: [f64::NAN; 27],
+            frame_radius: None,
+            metrics: [f64::NAN; METRICS.len()],
             log: VecDeque::new(),
             durations: durations.to_vec(),
         })
+    }
+    /// Report the actual parsed values. CLI consumers never have to guess
+    /// speed units or recreate the defaults for historical work packages.
+    pub fn effective(&self) -> Value {
+        let buttons = ["left", "right", "middle"];
+        let blocked = |mask: u8| {
+            buttons
+                .iter()
+                .enumerate()
+                .filter_map(|(i, b)| (mask & (1 << i) != 0).then_some(b))
+                .collect::<Vec<_>>()
+        };
+        serde_json::json!({
+            "sizeDIP":self.size,"initialState":self.init,"motion":self.motion.describe(self.pos,self.size),
+            "recognition":{
+                "stopAfterMs":self.stop_after,"inactiveAfterMs":self.inactive,
+                "idleResetOn":([(MOTION,"motion"),(LD,"press"),(LU,"release"),(WHEEL,"wheel")].into_iter().filter_map(|(bit,k)|(self.idle_reset&bit!=0).then_some(k)).collect::<Vec<_>>()),
+                "idleDistance":self.idle_distance,"doubleClickDistance":self.double_distance,
+                "dragMode":if self.drag_always{"always"}else{"auto"},
+                "dragClock":if self.drag_frame{"frame"}else{"input"},
+                "dragThreshold":if self.drag_above{"above"}else{"atLeast"},
+                "entryPriorityUntil":if self.frame_priority{"frame"}else{"event"},
+                "singleClick":if self.immediate{"immediate"}else{"wait"},"wheelMode":if self.wheel_combined{"both"}else{"direction"},
+                "doubleClickMs":self.double,"longPressMs":self.long,"dragDistance":self.drag_at,
+                "dragButton":buttons[self.drag_button],"dragCancelPriority":self.drag_cancel,
+                "wheelGapMs":self.wheel_gap,"chaseGapMs":self.chase_gap,
+                "releaseMode":if self.both{"both"}else{"gesture"},
+                "clickPosition":if self.at_press{"press"}else{"release"},
+                "wheelUnits":if self.steps{"steps"}else{"legacy"},
+                "wheelAxis":if self.wheel_both{"both"}else if self.wheel_x{"x"}else{"y"},
+                "volumeThreshold":self.volume_threshold,"busyReleaseMs":self.busy_release,
+                "idleClock":if self.idle_frame.is_some(){"frame"}else{"input"},
+                "inactiveBlockedBy":blocked(self.inactive_block),
+                "busyTimeoutMs":self.busy_timeout,"shake":{"blockedBy":blocked(self.blocked_shake)}
+            }
+        })
+    }
+    pub(crate) fn resize(&mut self, size: f64, zoom: f64) {
+        self.size = size * zoom;
+        self.viewport = Some((size, zoom));
     }
     pub(crate) fn trails(&self) -> bool {
         self.pos.follows() && self.motion.trail()
@@ -310,6 +526,10 @@ impl Player {
         if self.pos.follows() && self.motion.trail() {
             self.center = pointer;
             self.frame_at -= 1000. / f64::from(fps.max(1));
+            if self.idle_frame.is_some() {
+                self.last_input = self.frame_at;
+                self.last_key = self.frame_at;
+            }
         }
     }
     pub fn reset(&mut self, at: f64, keep: bool) {
@@ -332,23 +552,35 @@ impl Player {
         self.chasing = false;
         self.follow_at = None;
         self.held = 0;
-        self.press = None;
-        self.pending = None;
-        self.right = false;
-        self.middle = false;
+        self.press = [None, None, None];
+        self.pending = [None, None, None];
+        self.click_hit = None;
+        self.anchors.fill(Pt::NAN);
+        self.finished = None;
+        self.last_key = at;
+        if let Some(clock) = &mut self.idle_frame {
+            *clock = [0.; 2];
+        }
+        if !keep {
+            self.lanes = [None; 4];
+            self.epoch = at;
+            self.busy = false;
+            self.busy_until = NEVER;
+        }
         self.sleeping = false;
         self.base = None;
         self.base_id = None;
         self.last_step = NEVER;
         self.last_move = NEVER;
         self.last_wheel = NEVER;
-        self.yaw = 0.;
+
         self.actor_speed = 0.;
         self.smooth_speed = 0.;
         self.chase_travel = 0.;
         self.step = 0.;
         self.gait = None;
         self.motion.clear();
+        self.yaw = self.motion.gaze;
         if let Some(g) = &mut self.cadence {
             g.phase = 0.;
             g.running = false;
@@ -359,13 +591,15 @@ impl Player {
         }
         self.last_scroll = NEVER;
         self.scroll_delta = 0.;
+        self.scroll_frame = false;
         self.scroll_phase = 0.;
         self.last_top = None;
+        self.frame_radius = None;
         self.move_at = at;
         self.frame_at = at;
         self.last_input = at;
         self.next_due = f64::INFINITY;
-        self.metrics = [f64::NAN; 27];
+        self.metrics = [f64::NAN; METRICS.len()];
     }
     fn reset_motion(&mut self) {
         self.moving = false;
@@ -445,7 +679,28 @@ impl Player {
             ..Track::default()
         }
     }
-    fn evaluate(&mut self, t: f64, mut events: u64, wheel_y: f64) {
+    // Preserve exact elapsed milliseconds for input-driven works. In frame
+    // mode, advance in seconds like the simulation, splitting the interval if
+    // a pointer or keyboard reset arrived between displayed frames.
+    fn sampled_seconds(&self, t: f64, elapsed: [f64; 2]) -> [f64; 2] {
+        let starts = [self.last_input, self.last_input.max(self.last_key)];
+        std::array::from_fn(|i| {
+            let start = starts[i];
+            let prior = if start > self.frame_at {
+                0.
+            } else {
+                elapsed[i]
+            };
+            prior + interval((t - start.max(self.frame_at)).max(0.) / 1000.)
+        })
+    }
+    fn evaluate(&mut self, t: f64, events: u64, wheel_y: f64) {
+        self.resolve(t, events, wheel_y, f64::NAN);
+    }
+    fn resolve(&mut self, t: f64, mut events: u64, wheel_y: f64, before_move: f64) {
+        if self.scroll_frame {
+            events |= SCROLL_FRAME;
+        }
         if t - self.last_scroll < self.wheel_gap || events & SCROLL != 0 {
             events |= SCROLLING;
         }
@@ -455,7 +710,11 @@ impl Player {
         if self.sleeping {
             events |= INACTIVE;
         }
-        if self.press.is_some_and(|p| p.drag) {
+        if self.press[self.drag_button]
+            .as_ref()
+            .is_some_and(|p| p.drag)
+            && self.drag_enabled()
+        {
             events |= DRAG;
         }
         if events & (MOVE | INACTIVE | DRAG) == 0 {
@@ -467,16 +726,32 @@ impl Player {
                 events |= FREE;
             }
         }
+        if self.busy_until <= t {
+            self.busy = false;
+        }
+        if self.busy {
+            events |= BUSY;
+        }
+        if let Some(p) = self.prop {
+            events |= PROP_PRESENT;
+            if p.held {
+                events |= PROP_HELD;
+            }
+        }
+        let hit = self.click_hit.take();
         let none = Pt::splat(f64::NAN);
-        let point = self.point.unwrap_or(none);
-        let d = if self.target() {
+        let point = hit.as_ref().map_or(self.point.unwrap_or(none), |h| h.point);
+        let d = if let Some(h) = &hit {
+            h.delta
+        } else if self.target() {
             point - self.center
         } else {
             none
         };
         let dist = d.length();
+        let size = hit.as_ref().map_or(self.size, |h| h.size);
         let tracking = self.target() && self.pos.follows();
-        let lag = dist - self.pos.gap(self.size);
+        let lag = dist - self.pos.gap(size);
         let held = |i: usize| {
             if self.held & (1 << i) != 0 {
                 t - self.button_at[i]
@@ -490,13 +765,18 @@ impl Player {
             .last()
             .filter(|s| s.event == ORBIT)
             .map_or(0., |a| a.angle(t));
+        let [idle, quiet] = if let Some(elapsed) = self.idle_frame {
+            self.sampled_seconds(t, elapsed).map(|v| v * 1000.)
+        } else {
+            [t - self.last_input, t - self.last_input.max(self.last_key)]
+        };
         self.metrics = [
             self.speed,
             self.accel,
             self.heading,
             self.turn,
             dist,
-            dist * 2. / self.size,
+            dist * 2. / size,
             if !tracking {
                 f64::NAN
             } else if lag > EPS {
@@ -518,7 +798,7 @@ impl Player {
             self.delta.y,
             self.velocity.x,
             self.velocity.y,
-            t - self.last_input,
+            idle,
             if self.moving {
                 0.
             } else {
@@ -535,305 +815,656 @@ impl Player {
             held(2),
             t - self.state_at,
             orbit,
-            wheel_y,
+            if events & HORIZONTAL != 0 {
+                0.
+            } else {
+                wheel_y
+            },
+            if events & HORIZONTAL != 0 {
+                wheel_y
+            } else {
+                0.
+            },
+            self.system_volume,
+            quiet,
+            t - self.epoch,
+            self.active.map_or_else(
+                || self.base.map_or(0., |b| t - b.started),
+                |a| a.elapsed(t, self.durations[a.play.clip]),
+            ),
+            self.prop.map_or(f64::NAN, |v| v.speed),
+            self.prop.map_or(f64::NAN, |v| v.distance),
+            before_move,
+            before_move * 2. / self.size,
         ];
+        let mut playing = 0u64;
+        if let Some(base) = self.base {
+            playing |= 1 << base.clip;
+        }
+        for a in std::iter::once(self.active).chain(self.lanes).flatten() {
+            playing |= 1 << a.play.clip;
+        }
         let mut sample = Inputs {
+            playing,
             now: t,
             events,
             metrics: &self.metrics,
-            size: self.size,
+            seed: &mut self.seed,
+            anchors: hit.as_ref().map_or(&self.anchors, |h| &h.anchors),
+            finished: self.finished,
+            size,
             held: self.held,
             state: &self.state,
             due: f64::INFINITY,
         };
-        let win = self.program.evaluate(&mut sample);
+        let wins = self.program.evaluate(&mut sample);
         self.next_due = sample.due;
-        if self.active.is_some_and(|a| t >= a.end) {
-            self.active = None;
-        }
+        let mut trace = self.trace.as_ref().filter(|v| v.len() < 512).map(|_| {
+            let mut row = Evaluation {
+                at: t,
+                events,
+                held: self.held,
+                hit,
+                before: self.state.clone(),
+                metrics: self.metrics,
+                finished: self.finished,
+                matched: 0,
+                candidates: 0,
+                selected: 0,
+                blocked: 0,
+                entered: 0,
+                cooling: 0,
+                after: String::new(),
+            };
+            for (i, r) in self.program.rules.iter().enumerate() {
+                if r.matched {
+                    row.matched |= 1 << i;
+                    if r.candidate {
+                        row.candidates |= 1 << i
+                    } else if r.last + r.cooldown > t {
+                        row.cooling |= 1 << i;
+                    }
+                }
+            }
+            row
+        });
         self.base_id = None;
-        let Some(Winner {
-            i,
-            entered,
-            persistent,
-        }) = win
-        else {
-            return;
-        };
-        if let Some(a) = self.active {
-            let priority = self.program.rules[a.play.rule].priority;
-            let item = &mut self.program.rules[i];
-            if priority > item.priority || item.looping && priority == item.priority {
-                if item.looping && self.policies[a.play.clip].layer {
-                    self.base_id = Some(i);
-                }
-                item.retry = entered && persistent;
-                return;
+
+        // A state-only rule has its own slot. It can clear a stale action
+        // without consuming the press which should trigger the next one.
+        let mut transition = None;
+        if let Some(i) = wins.transition {
+            if let Some(row) = &mut trace {
+                row.selected |= 1 << i;
+                row.entered |= 1 << i;
+            }
+            self.apply_entry(i, t);
+            if self.program.rules[i].set_state.is_some() {
+                transition = Some(i);
             }
         }
-        let r = &mut self.program.rules[i];
-        if entered {
-            r.last = t;
-            if let Some(state) = &r.set_state {
-                if *state != self.state {
-                    self.state.clone_from(state);
-                    self.state_at = t;
+        for (lane, winner) in wins.playback.into_iter().enumerate() {
+            let Some(Winner {
+                i,
+                entered,
+                persistent,
+            }) = winner
+            else {
+                continue;
+            };
+            let active = if lane == 0 {
+                self.active
+            } else {
+                self.lanes[lane - 1]
+            };
+            if let Some(a) = active {
+                let old = &self.program.rules[a.play.rule];
+                let new = &self.program.rules[i];
+                // Input adapters may deliver several different edges before
+                // the next draw. Keep the entry rank until the first sample
+                // when requested, irrespective of the platform's event order.
+                let fresh = self.frame_priority && a.fresh;
+                let rank = if fresh {
+                    old.priority
+                } else {
+                    old.active_priority
+                };
+                let blocked = rank > new.priority
+                    || rank == new.priority
+                        && (new.looping
+                            || old.restart == Restart::Higher
+                            || fresh && a.play.rule < i)
+                    || old.restart == Restart::Finish && rank >= new.priority && a.play.rule == i;
+                if blocked {
+                    if let Some(row) = &mut trace {
+                        row.blocked |= 1 << i;
+                    }
+                    if lane == 0 && new.looping && self.policies[a.play.clip].layer {
+                        self.base_id = Some(i);
+                    }
+                    self.program.rules[i].blocked(entered, persistent, true);
+                    continue;
                 }
             }
-            if !r.preset || !r.looping {
-                self.log.push_front((t, i));
-                self.log.truncate(6);
+            if let Some(row) = &mut trace {
+                row.selected |= 1 << i;
+                if entered {
+                    row.entered |= 1 << i;
+                }
             }
-        }
-        if let Some(clip) = r.clip {
+            if entered {
+                self.apply_entry(i, t);
+                if self.program.rules[i].set_state.is_some() {
+                    transition = Some(transition.map_or(i, |j| i.min(j)));
+                }
+            }
+            let r = &self.program.rules[i];
+            let Some(clip) = r.selected.or(r.clip) else {
+                continue;
+            };
             if r.looping {
                 self.active = None;
                 self.base_id = Some(i);
             } else if entered {
-                self.active = Some(Active {
-                    play: self.track(i, clip, t),
-                    end: t + self.durations[clip],
+                let opts = self.policies[clip];
+                let offset = if active.is_some_and(|a| a.play.clip == clip) {
+                    opts.reenter
+                } else {
+                    0.
+                };
+                let trigger = (0..3)
+                    .find(|n| {
+                        events & (DOWN[*n] | UP[*n] | CLICKS[*n] | DOUBLES[*n] | LONGS[*n]) != 0
+                    })
+                    .map_or(self.held, |n| 1 << n);
+                let button = if opts.hold_button == 0 {
+                    trigger
+                } else {
+                    opts.hold_button
+                };
+                let phase = (opts.motion.clock == Clock::Frame).then_some((offset / 1000.) as f32);
+                let next = Some(Active {
+                    fresh: true,
+                    play: Track {
+                        offset,
+                        ..self.track(i, clip, t)
+                    },
+                    end: t + self.durations[clip] - offset,
+                    button,
+                    phase,
+                    owner: trigger,
                 });
+                if lane == 0 {
+                    self.active = next
+                } else {
+                    self.lanes[lane - 1] = next
+                }
             }
+        }
+        if let Some(state) = transition.and_then(|i| self.program.rules[i].set_state.as_ref()) {
+            if *state != self.state {
+                self.state.clone_from(state);
+                self.state_at = t;
+            }
+        }
+        if let (Some(record), Some(mut row)) = (&mut self.trace, trace) {
+            row.after = self.state.clone();
+            record.push(row);
+        }
+    }
+    fn apply_entry(&mut self, i: usize, t: f64) {
+        let r = &mut self.program.rules[i];
+        r.accept(t, &mut self.seed);
+        if !r.choices.is_empty() {
+            r.selected = crate::schedule::choose(&mut self.seed, r.choices.len() + 1)
+                .checked_sub(1)
+                .map(|j| r.choices[j]);
+        }
+        if r.cancel_clips != 0 {
+            for slot in std::iter::once(&mut self.active).chain(&mut self.lanes) {
+                if slot.is_some_and(|a| r.cancel_clips & (1 << a.play.clip) != 0) {
+                    *slot = None;
+                }
+            }
+        }
+        if !r.preset || !r.looping {
+            self.log.push_front((t, i));
+            self.log.truncate(6);
         }
     }
     fn needs(&self, mask: u64) -> bool {
         self.program.needs & mask != 0
     }
-    fn settle(&mut self) -> u64 {
-        self.pending = None;
-        if self.needs(CLICK) {
-            CLICK
-        } else {
-            LU
+    fn capture(&self, p: Pt, t: f64, index: usize) -> Hit {
+        Hit {
+            at: t,
+            button: 1 << index,
+            point: p,
+            size: self.size,
+            delta: if self.target() {
+                p - self.center
+            } else {
+                Pt::NAN
+            },
+            anchors: self.anchors.clone(),
+        }
+    }
+    fn settle(&mut self, i: usize, t: f64) {
+        if let Some(pending) = self.pending[i].take() {
+            if self.immediate || self.both && !self.needs(CLICKS[i]) {
+                return;
+            }
+            self.click_hit = Some(pending.hit);
+            self.evaluate(
+                t,
+                if self.needs(CLICKS[i]) {
+                    CLICKS[i]
+                } else {
+                    UP[i]
+                },
+                0.,
+            );
         }
     }
     fn advance(&mut self, t: f64) {
-        if self.held != 0 {
-            if let Some(a) = &mut self.active {
+        for a in std::iter::once(&mut self.active)
+            .chain(&mut self.lanes)
+            .flatten()
+        {
+            if let Some(phase) = a.phase {
+                let length = self.durations[a.play.clip];
+                let pin =
+                    self.held & a.button != 0 && self.policies[a.play.clip].motion.hold.is_some();
+                let gap = t - self.frame_at.max(a.play.started);
+                a.end = if gap > 0.
+                    && !pin
+                    && (phase >= (length / 1000.) as f32
+                        || gap > MAX_STEP_MS && gap + f64::from(phase) * 1000. >= length)
+                {
+                    t
+                } else {
+                    f64::INFINITY
+                };
+            } else if self.held & a.button != 0 {
                 if let Some(ms) = self.policies[a.play.clip].motion.hold {
                     let pause = a.end - self.durations[a.play.clip] + ms;
                     a.end += (t - self.now.max(pause)).max(0.);
                 }
             }
         }
+        let previous = self.now;
         self.now = t;
         let inf = f64::INFINITY;
-        // Conditions with deadlines can fire even between two OS input batches.
-        loop {
+        // A work may chain completion pulses. Bound catch-up after suspension
+        // and ensure even sub-millisecond clips cannot stall a display tick.
+        for _ in 0..512 {
             let stop = if self.moving {
                 self.last_move + self.stop_after
             } else {
                 inf
             };
-            let click = self.pending.map_or(inf, |c| c.0);
-            let hold = self
-                .press
-                .filter(|p| !p.long && !p.drag)
-                .map_or(inf, |p| p.at + self.long);
-            let sleep = if !self.sleeping && self.press.is_none() && !self.right && !self.middle {
-                self.last_input + self.inactive
+            let mut due = stop.min(self.next_due);
+            for i in 0..3 {
+                if let Some(p) = &self.pending[i] {
+                    due = due.min(p.at);
+                }
+                if let Some(p) = self.press[i].as_ref().filter(|p| !p.long && !p.drag) {
+                    due = due.min(p.at + self.long);
+                }
+            }
+            let sleep = if self.idle_frame.is_none()
+                && !self.sleeping
+                && self.held & self.inactive_block == 0
+            {
+                (self.last_input + self.inactive).max(previous)
             } else {
                 inf
             };
-            let due = stop.min(click).min(hold).min(sleep).min(self.next_due);
+            due = due.min(sleep);
+            let watch_end = self.needs(FINISHED);
+            if watch_end {
+                for a in std::iter::once(&self.active).chain(&self.lanes).flatten() {
+                    due = due.min(a.end);
+                }
+            }
             if due > t || !due.is_finite() {
                 break;
             }
             let mut pulses = 0;
             if due == stop {
                 self.reset_motion();
-                if !self.press.is_some_and(|p| p.drag) || !self.drag_enabled() {
-                    pulses |= STOP;
+                if !self.press[self.drag_button]
+                    .as_ref()
+                    .is_some_and(|p| p.drag)
+                    || !self.drag_enabled()
+                {
+                    pulses |= STOP
                 }
-            }
-            if due == click {
-                pulses |= self.settle();
-            }
-            if due == hold {
-                if let Some(p) = &mut self.press {
-                    p.long = true;
-                }
-                pulses |= LONG;
             }
             if due == sleep {
                 self.sleeping = true;
             }
+            for i in 0..3 {
+                if self.pending[i].as_ref().is_some_and(|p| p.at == due) {
+                    self.settle(i, due);
+                }
+                if let Some(p) = self.press[i]
+                    .as_mut()
+                    .filter(|p| !p.long && !p.drag && p.at + self.long == due)
+                {
+                    p.long = true;
+                    pulses |= LONGS[i];
+                }
+            }
+            for slot in std::iter::once(&mut self.active).chain(&mut self.lanes) {
+                if let Some(a) = slot.filter(|a| a.end <= due) {
+                    *slot = None;
+                    if watch_end {
+                        self.finished = Some(a.play.clip);
+                        pulses |= FINISHED;
+                        break;
+                    }
+                }
+            }
             self.evaluate(due, pulses, 0.);
+            self.finished = None;
         }
-        if self.active.is_some_and(|a| t >= a.end) {
-            self.active = None;
+        for slot in std::iter::once(&mut self.active).chain(&mut self.lanes) {
+            if slot.is_some_and(|a| a.end <= t) {
+                *slot = None
+            }
         }
     }
     fn drag_enabled(&self) -> bool {
-        self.needs(DRAG_START | DRAG | DRAG_END)
+        self.drag_always || self.needs(DRAG_START | DRAG | DRAG_END)
     }
-    fn check_drag(&mut self, p: Pt) -> u64 {
-        if !self
-            .press
-            .is_some_and(|press| !press.drag && p.distance(press.p) >= self.drag_at)
+    fn cancel(&mut self, reason: u64, button: u8, distance: f64) {
+        for slot in std::iter::once(&mut self.active).chain(&mut self.lanes) {
+            let Some(a) = *slot else { continue };
+            let opts = self.policies[a.play.clip];
+            let r = &self.program.rules[a.play.rule];
+            let trigger = if button != 0 && a.owner != 0 && a.owner & button == 0 {
+                reason & !CANCEL_RELEASE
+            } else {
+                reason
+            };
+            let interrupts = match opts.interrupt {
+                Interrupt::Input => trigger & CANCEL_INPUT != 0,
+                Interrupt::Move => trigger & MOTION != 0,
+                Interrupt::Chase => {
+                    trigger & CHASE != 0
+                        && distance > opts.interrupt_distance.unwrap_or(0.) * self.size
+                }
+                _ => false,
+            };
+            if interrupts
+                || r.cancel_on & trigger != 0
+                || reason & DRAG_START != 0
+                    && !r.explicit_cancel
+                    && (self.drag_always || self.program.needs & DRAG != 0)
+                    && r.active_priority <= self.drag_cancel
+            {
+                *slot = None;
+            }
+        }
+    }
+    fn past_drag_threshold(&self, distance: f64) -> bool {
+        if self.drag_above {
+            distance > self.drag_at
+        } else {
+            distance >= self.drag_at
+        }
+    }
+    fn check_drag(&mut self, t: f64, p: Pt) -> u64 {
+        let i = self.drag_button;
+        if !self.press[i]
+            .as_ref()
+            .is_some_and(|b| !b.drag && self.past_drag_threshold(p.distance(b.hit.point)))
         {
             return 0;
         }
-        self.press.as_mut().unwrap().drag = true;
+        self.press[i].as_mut().unwrap().drag = true;
         if !self.drag_enabled() {
-            return if self.pending.is_some() {
-                self.settle()
-            } else {
-                0
-            };
+            self.settle(i, t);
+            return 0;
         }
-        self.pending = None;
-        if self.needs(DRAG)
-            && self
-                .active
-                .is_some_and(|a| self.program.rules[a.play.rule].priority <= 40.)
-        {
-            self.active = None;
-        }
+        self.pending[i] = None;
+        self.cancel(DRAG_START, 1 << i, 0.);
         DRAG_START
     }
-    fn release_left(&mut self, t: f64, p: Pt) -> u64 {
-        let click = self.check_drag(p) & !DRAG_START;
-        let press = self.press.take().unwrap();
-        click
-            | if press.drag {
-                if self.drag_enabled() {
-                    self.reset_motion();
-                    if self
-                        .active
-                        .is_some_and(|a| self.program.rules[a.play.rule].id == "dragStart")
-                    {
-                        self.active = None;
-                    }
-                }
-                if self.needs(DRAG_END) {
-                    DRAG_END
-                } else {
-                    LU
-                }
-            } else if press.long {
-                LU
-            } else if self.pending.is_some_and(|c| c.1.distance(p) < self.drag_at) {
-                self.pending = None;
-                DOUBLE
-            } else if self.needs(DOUBLE) {
-                let extra = if self.pending.is_some() {
-                    self.settle()
-                } else {
-                    0
-                };
-                self.pending = Some((t + self.double, p));
-                extra
-            } else {
-                self.settle()
+    fn release(&mut self, i: usize, t: f64, p: Pt) -> u64 {
+        if i == self.drag_button {
+            if !self.drag_frame {
+                self.check_drag(t, p);
             }
-    }
-    fn clear_orbits(&mut self) {
-        for s in &mut self.program.trackers {
-            s.clear();
+        } else if let Some(press) = &mut self.press[i] {
+            if press.hit.point.distance(p) >= self.drag_at {
+                press.drag = true;
+            }
+        }
+        self.cancel(CANCEL_RELEASE, 1 << i, 0.);
+        let Some(press) = self.press[i].take() else {
+            return UP[i];
+        };
+        let up = if self.both { UP[i] } else { 0 };
+        if press.drag {
+            if i != self.drag_button {
+                return UP[i];
+            }
+            if self.drag_enabled() {
+                self.reset_motion();
+            }
+            return if self.needs(DRAG_END) || self.drag_always {
+                DRAG_END | up
+            } else {
+                UP[i]
+            };
+        }
+        // A release beyond the click radius is not a click. In sampled
+        // mode it also cannot create a drag between two displayed frames.
+        if press.long
+            || self.drag_frame
+                && i == self.drag_button
+                && self.past_drag_threshold(press.hit.point.distance(p))
+        {
+            return UP[i];
+        }
+        let hit = if self.at_press {
+            press.hit
+        } else {
+            self.capture(p, t, i)
+        };
+        if self.pending[i]
+            .as_ref()
+            .is_some_and(|other| other.hit.point.distance(hit.point) < self.double_distance)
+        {
+            self.pending[i] = None;
+            self.click_hit = Some(hit);
+            DOUBLES[i] | up
+        } else if self.needs(DOUBLES[i]) {
+            self.settle(i, t);
+            let pulse = if self.immediate {
+                self.click_hit = Some(hit.clone());
+                if self.needs(CLICKS[i]) {
+                    CLICKS[i] | up
+                } else {
+                    UP[i]
+                }
+            } else {
+                up
+            };
+            self.pending[i] = Some(Pending {
+                at: t + self.double,
+                hit,
+            });
+            pulse
+        } else if self.needs(CLICKS[i]) {
+            self.click_hit = Some(hit);
+            CLICKS[i] | up
+        } else {
+            UP[i]
         }
     }
+
     pub fn input(&mut self, kind: u64, t: f64, p: Pt, buttons: u8, dy: f64, same_screen: bool) {
         if !t.is_finite() || t < self.now || !p.is_finite() || !dy.is_finite() {
             return;
         }
         self.advance(t);
-        if self
-            .active
-            .is_some_and(|a| match self.policies[a.play.clip].interrupt {
-                Interrupt::Input => true,
-                Interrupt::Move => kind == MOTION,
-                Interrupt::Chase => {
-                    kind == MOTION
-                        && self.pos.follows()
-                        && same_screen
-                        && p.distance(self.center) > self.pos.gap(self.size) + EPS
+        if matches!(kind, BUSY | VOLUME | TYPING | VOLUME_INIT) {
+            let mut pulse = 0;
+            match kind {
+                BUSY => {
+                    self.busy_until = if dy == 2. {
+                        t + self.busy_timeout
+                    } else if dy < 0. {
+                        self.busy_until.min(t + self.busy_release)
+                    } else if dy == 0. {
+                        NEVER
+                    } else {
+                        f64::INFINITY
+                    };
+                    self.busy = self.busy_until > t;
                 }
-                _ => false,
-            })
-        {
-            self.active = None;
-        }
-        self.free = kind == MOTION && self.held == 0 && buttons == 0;
-        if kind != MOTION {
-            self.clear_orbits();
-            if let Some((i, down)) = match kind {
-                LD => Some((0, true)),
-                LU => Some((0, false)),
-                RD => Some((1, true)),
-                RU => Some((1, false)),
-                MD => Some((2, true)),
-                MU => Some((2, false)),
-                _ => None,
-            } {
-                if down {
-                    self.held |= 1 << i;
-                    self.button_at[i] = t;
-                } else {
-                    self.held &= !(1 << i);
+                VOLUME | VOLUME_INIT => {
+                    let v = dy.clamp(0., 1.);
+                    if kind == VOLUME
+                        && (!self.system_volume.is_finite()
+                            || (v - self.system_volume).abs() > self.volume_threshold)
+                    {
+                        pulse = VOLUME;
+                    }
+                    self.system_volume = v;
+                }
+                _ => {
+                    self.last_key = t;
+                    if let Some(clock) = &mut self.idle_frame {
+                        clock[1] = 0.;
+                    }
+                    pulse = TYPING;
                 }
             }
+            self.evaluate(t, pulse, 0.);
+            return;
         }
-        if kind == LU && self.press.is_none()
-            || kind == RU && !self.right
-            || kind == MU && !self.middle
-            || kind == MD && !self.needs(MD | MU)
+        // Both desktop and preview deliver raw deltas with their source.
+        // Unit conversion is shared, including the pre-steps Windows clock.
+        let (kind, units) = match kind {
+            WHEEL_WIN => (WHEEL, 120.),
+            HORIZONTAL_WIN => (HORIZONTAL, 120.),
+            WHEEL_PRECISE => (WHEEL, 46.),
+            HORIZONTAL_PRECISE => (HORIZONTAL, 46.),
+            other => (other, 1.),
+        };
+        if units != 1. && dy == 0. {
+            return;
+        }
+        let dy = if self.steps { dy / units } else { dy };
+        if !self.wheel_both
+            && (kind == HORIZONTAL) != self.wheel_x
+            && matches!(kind, WHEEL | HORIZONTAL)
         {
             return;
         }
+        if self.steps && matches!(kind, WHEEL | HORIZONTAL) && dy == 0. {
+            return;
+        }
+        let down = DOWN.iter().position(|&k| k == kind);
+        let up = UP.iter().position(|&k| k == kind);
+        if let Some(i) = up {
+            if self.held & (1 << i) == 0 {
+                return;
+            }
+        }
+        let mut interrupts = CANCEL_INPUT;
+        let dist = p.distance(self.center);
+        if kind == MOTION {
+            interrupts |= MOTION;
+            if self.pos.follows() && same_screen && dist > self.pos.gap(self.size) + EPS {
+                interrupts |= CHASE
+            }
+        }
+        self.cancel(interrupts, 0, dist);
+        self.free = kind == MOTION && self.held == 0 && buttons == 0;
+        if kind != MOTION {
+            for s in &mut self.program.trackers {
+                if !s.allows_buttons() || matches!(kind, WHEEL | HORIZONTAL) {
+                    s.clear()
+                }
+            }
+        }
+        if let Some(index) = down {
+            for i in 0..3 {
+                if self.pending[i]
+                    .as_ref()
+                    .is_some_and(|q| index != i || q.hit.point.distance(p) >= self.double_distance)
+                {
+                    self.settle(i, t)
+                }
+            }
+            self.held |= 1 << index;
+            self.button_at[index] = t;
+        } else if let Some(index) = up {
+            self.held &= !(1 << index);
+        }
+        let activity = self.idle_reset & kind != 0
+            && (kind != MOTION
+                || self.idle_distance == 0.
+                || self
+                    .point
+                    .is_some_and(|old| old.distance(p) > self.idle_distance));
         self.point = Some(p);
         self.same_screen = same_screen;
         self.spatial(t);
-        let mut pulses = 0;
-        if self.pending.is_some_and(|q| {
-            kind == RD || kind == MD || kind == LD && q.1.distance(p) >= self.drag_at
-        }) {
-            pulses |= self.settle();
+        let mut pulses = if self.sleeping && activity { WAKE } else { 0 };
+        if activity {
+            self.sleeping = false;
+            self.last_input = t;
+            if let Some(clock) = &mut self.idle_frame {
+                *clock = [0.; 2];
+            }
         }
-        if self.sleeping {
-            pulses |= WAKE;
-        }
-        self.sleeping = false;
-        self.last_input = t;
         match kind {
             MOTION => {
-                if self
-                    .active
-                    .is_some_and(|a| self.program.rules[a.play.rule].id == "stop")
-                {
-                    self.active = None;
-                }
                 self.motion(t, p);
-                pulses |= MOTION | self.check_drag(p);
-                if self.held != 0 || buttons != 0 || !self.target() {
-                    self.clear_orbits();
-                } else {
-                    let active_orbit = self
-                        .active
-                        .is_some_and(|a| self.program.rules[a.play.rule].id == "fastOrbit");
-                    for s in &mut self.program.trackers {
-                        pulses |= s.sample(
-                            t,
-                            p,
-                            self.center,
-                            self.size * 0.5,
-                            s.event == ORBIT && active_orbit,
-                        );
+                for (n, press) in self.press.iter_mut().enumerate() {
+                    if let Some(b) = press {
+                        if n != self.drag_button && b.hit.point.distance(p) >= self.drag_at {
+                            b.drag = true;
+                        }
                     }
                 }
+                pulses |= MOTION;
+                if !self.drag_frame {
+                    pulses |= self.check_drag(t, p);
+                }
+                let active_orbit = std::iter::once(self.active)
+                    .chain(self.lanes)
+                    .flatten()
+                    .any(|a| self.program.rules[a.play.rule].block_orbit);
+                let target = self.target();
+                for s in &mut self.program.trackers {
+                    if !target || (self.held | buttons) != 0 && !s.allows_buttons() {
+                        s.clear();
+                        continue;
+                    }
+                    pulses |= s.sample(t, p, self.center, self.size * 0.5, active_orbit)
+                }
             }
-            WHEEL => {
+            WHEEL | HORIZONTAL => {
                 self.last_scroll = t;
-                // Keep wheelY in raw event units for existing rules. Windows
-                // Raw Input reports 120 units per detent, equivalent to six
-                // logical steps for the animation clock. Down is positive.
-                self.scroll_delta = if cfg!(all(feature = "native", target_os = "windows")) {
+                self.scroll_frame = true;
+                // Desktop adapters and interactive previews agree on logical
+                // detents. Preserve the old native Windows rule units on demand.
+                self.scroll_delta = if !self.steps && units == 120. {
                     dy / 20.
                 } else {
                     dy
                 };
                 pulses |= SCROLL;
+                if kind == HORIZONTAL {
+                    pulses |= HORIZONTAL;
+                }
                 let dir = if dy < 0. {
                     WHEEL_UP
                 } else if dy > 0. {
@@ -841,36 +1472,48 @@ impl Player {
                 } else {
                     WHEEL
                 };
-                let event = if self.needs(dir) { dir } else { WHEEL };
-                if self.needs(event)
+                let event = if self.needs(dir) || self.wheel_combined {
+                    dir
+                } else {
+                    WHEEL
+                };
+                if (self.needs(event) || self.wheel_combined)
                     && (event != self.wheel || t - self.last_wheel >= self.wheel_gap)
                 {
                     pulses |= event;
+                    if self.wheel_combined {
+                        pulses |= WHEEL;
+                    }
                     self.last_wheel = t;
                     self.wheel = event;
                 }
             }
-            LU => pulses |= self.release_left(t, p),
             _ => {
-                if kind == LD && (self.drag_enabled() || self.needs(LU | CLICK | DOUBLE | LONG)) {
-                    self.press = Some(Press {
+                if let Some(i) = up {
+                    pulses |= self.release(i, t, p)
+                } else if let Some(i) = down {
+                    let press = Press {
                         at: t,
-                        p,
+                        hit: self.capture(p, t, i),
                         drag: false,
                         long: false,
-                    });
+                    };
+                    self.press[i] = Some(press);
+                    pulses |= kind
                 }
-                if kind == RD || kind == RU {
-                    self.right = kind == RD && self.needs(RU);
-                }
-                if kind == MD || kind == MU {
-                    self.middle = kind == MD && self.needs(MU);
-                }
-                pulses |= kind;
             }
         }
-        self.evaluate(t, pulses, if kind == WHEEL { dy } else { 0. });
+        self.evaluate(
+            t,
+            pulses,
+            if matches!(kind, WHEEL | HORIZONTAL) {
+                dy
+            } else {
+                0.
+            },
+        );
     }
+
     fn travel(&mut self, t: f64, dt: f64) {
         let Some(p) = self.point else {
             return;
@@ -891,12 +1534,18 @@ impl Player {
                     let target = Target {
                         pointer: p,
                         position: self.pos,
+                        viewport: self.viewport,
                         size: self.size,
-                        dragging: self.held & 1 != 0,
+                        dragging: self.held & (1 << self.drag_button) != 0,
                         quiet_ms: t - self.last_input,
-                        radius: self
-                            .active
-                            .and_then(|a| self.policies[a.play.clip].motion.lock),
+                        radius: if self.motion.radius_at_frame() && dt <= MAX_STEP_MS {
+                            self.frame_radius
+                                .filter(|(_, end)| t < *end)
+                                .map(|(r, _)| r)
+                        } else {
+                            self.active
+                                .and_then(|a| self.policies[a.play.clip].motion.lock)
+                        },
                     };
                     let v = self
                         .motion
@@ -920,14 +1569,15 @@ impl Player {
                     self.chase_travel += step;
                 }
                 self.actor_speed = if dt > 0. { 1000. * step / dt } else { 0. };
-                self.smooth_speed += (self.actor_speed - self.smooth_speed) * -(-dt / 80.).exp_m1();
+                self.smooth_speed +=
+                    (self.actor_speed - self.smooth_speed) * self.motion.stride_weight(dt);
             }
         }
     }
     fn loop_pose(&mut self, t: f64) -> Track {
         let i = self.base_id.unwrap_or(self.program.idle);
         let rule = &self.program.rules[i];
-        let run = rule.clip.unwrap();
+        let run = rule.selected.or(rule.clip).unwrap();
         let stride = rule.stride.filter(|_| self.pos.follows() && self.target());
         let dt = (t - self.phase_at).max(0.);
         let prev = self.base;
@@ -954,14 +1604,15 @@ impl Player {
                 });
             }
             let g = self.gait.as_mut().unwrap();
-            g.speed += (self.actor_speed - g.speed) * -(-dt / 80.).exp_m1();
+            g.speed += (self.actor_speed - g.speed) * self.motion.stride_weight(dt);
             let speed = g.speed / self.size;
             g.running = if g.running {
                 speed > s.walk_at
             } else {
                 speed >= s.run_at
             };
-            let full = (2. * s.run_at).max(1.25 * s.walk_at * s.length / s.step);
+            let full = (self.motion.mix_run * s.run_at)
+                .max(self.motion.mix_walk * s.walk_at * s.length / s.step);
             let mix = ((speed - s.walk_at) / (full - s.walk_at)).clamp(0., 1.);
             let length = self.size * (s.step + (s.length - s.step) * mix);
             base.clip = if g.running { run } else { walk };
@@ -1012,17 +1663,39 @@ impl Player {
         };
         let dt = (t - self.frame_at).max(0.);
         self.advance(t);
+        // Retain the pre-integration distance for rules that use both the
+        // original pointer offset and the outcome of this movement step.
+        let before_move = if self.target() {
+            self.point.unwrap().distance(self.center)
+        } else {
+            f64::NAN
+        };
         self.travel(t, dt);
+        if let Some(elapsed) = self.idle_frame {
+            let timers = self.sampled_seconds(t, elapsed);
+            self.idle_frame = Some(timers);
+            if self.held & self.inactive_block == 0 && timers[0] > self.inactive / 1000. {
+                self.sleeping = true;
+            }
+        }
         self.frame_at = t;
         self.spatial(t);
         let gesture = match (&mut self.shake, self.point) {
-            (Some(s), Some(p)) if self.same_screen => s.sample(t, p, dt, self.held & 1 != 0),
+            (Some(s), Some(p)) if self.same_screen => {
+                s.sample(t, p, dt, self.held & self.blocked_shake != 0)
+            }
             _ => 0,
         };
-        self.evaluate(t, gesture, 0.);
+        let drag = if self.drag_frame {
+            self.point.map_or(0, |p| self.check_drag(t, p))
+        } else {
+            0
+        };
+        self.resolve(t, gesture | drag | FRAME, 0., before_move);
+        self.scroll_frame = false;
         // The slower idle timer may legitimately skip 80 ms. Keep its
         // animation clocks running at real time but bound resume jumps.
-        let seconds = dt.min(200.) * 0.001;
+        let seconds = dt.min(MAX_STEP_MS) * 0.001;
         if let Some(g) = &mut self.cadence {
             if let Some(stride) = self.program.rules[g.rule].stride {
                 g.advance(
@@ -1033,14 +1706,36 @@ impl Player {
                 );
             }
         }
-        let top = self.active.map(|a| Track {
-            elapsed: if self.policies[a.play.clip].motion.hold.is_some() {
-                (t + self.durations[a.play.clip] - a.end).max(0.)
-            } else {
-                t - a.play.started
-            },
-            ..a.play
-        });
+        let sample = |a: &mut Active| {
+            a.fresh = false;
+            let opts = self.policies[a.play.clip].motion;
+            let marker = opts.hold.filter(|_| self.held & a.button != 0);
+            let length = self.durations[a.play.clip];
+            let elapsed = a.sample(seconds as f32, length, marker).unwrap_or_else(|| {
+                if opts.hold.is_some() {
+                    a.elapsed(t, length)
+                } else {
+                    t - a.play.started + a.play.offset
+                }
+            });
+            Track { elapsed, ..a.play }
+        };
+        let top = self.active.as_mut().map(sample);
+        // A work can integrate the next move from the visible pose. This
+        // keeps a new input from retroactively unlocking the preceding step.
+        if self.motion.radius_at_frame() {
+            self.frame_radius = self.active.and_then(|a| {
+                let clip = a.play.clip;
+                let radius = self.policies[clip].motion.lock?;
+                if a.phase
+                    .is_some_and(|v| v >= (self.durations[clip] / 1000.) as f32)
+                {
+                    return None;
+                }
+                Some((radius, a.end))
+            });
+        }
+        let layers = std::array::from_fn(|i| self.lanes[i].as_mut().map(sample));
         let mut pose = if let Some(one) = top.filter(|p| !self.policies[p.clip].layer) {
             self.gait = None;
             self.base = None;
@@ -1059,33 +1754,42 @@ impl Player {
                 ..Pose::default()
             }
         };
-        let track = pose.top();
+        pose.layers = layers;
+        let track = pose.overlay.unwrap_or(pose.base);
         let key = (track.clip, track.started);
         let entering = self.last_top.replace(key) != Some(key);
-        if self.pos.follows() && self.motion.trail() {
-            if entering {
-                if let Some(yaw) = self.policies[track.clip].motion.yaw {
-                    self.motion.face(yaw);
-                }
+        let facing = if track.face == Facing::Auto {
+            pose.base.face
+        } else {
+            track.face
+        };
+        if entering {
+            if let Some(yaw) = self.policies[track.clip].motion.yaw {
+                let angle = yaw.angle(if self.trails() {
+                    self.motion.gaze
+                } else {
+                    self.yaw
+                });
+                self.motion.face(angle);
+                self.yaw = angle;
             }
+        }
+        if self.trails() && facing == Facing::Auto {
             self.yaw = self.motion.gaze;
-        } else if pose.top().face != Facing::Heading {
-            let goal = if (pose.top().face == Facing::Pointer || pose.base.face == Facing::Pointer)
-                && self.same_screen
-            {
+        } else if facing != Facing::Heading {
+            let direction = if facing == Facing::Pointer && self.same_screen {
                 let v = self.point.unwrap_or(self.center) - self.center;
                 if v.length() > 0.01 {
-                    0.94 * v.x / v.length()
+                    v.x / v.length()
                 } else {
                     0.
                 }
             } else {
                 0.
             };
-            self.yaw += (goal - self.yaw) * -(-dt / 75.).exp_m1();
-            if (goal - self.yaw).abs() < 0.002 {
-                self.yaw = goal;
-            }
+            self.yaw = self
+                .motion
+                .turn_towards(self.yaw, direction, dt, t - self.last_input);
         }
         pose.yaw = self.yaw;
         let phase = self
@@ -1104,11 +1808,15 @@ impl Player {
             phase,
             self.camera,
         );
+        pose.motion.volume = self.system_volume;
         let options = self.policies[pose.base.clip].motion;
         if pose.base.looping {
             match options.clock {
                 Clock::Time => pose.base.elapsed = pose.motion.time * 1000.,
-                Clock::Stride => pose.base.elapsed = phase * self.durations[pose.base.clip],
+                Clock::Stride if self.cadence.is_some() || pose.base.phase.is_some() => {
+                    pose.base.elapsed = phase * self.durations[pose.base.clip]
+                }
+                Clock::Stride => {} // No stride available. Keep the clip's own clock running.
                 Clock::Wheel => {
                     if pose.base.started == t {
                         self.scroll_phase = 0.;
@@ -1118,19 +1826,33 @@ impl Player {
                     .rem_euclid(1.);
                     pose.base.elapsed = self.scroll_phase * self.durations[pose.base.clip];
                 }
-                Clock::Clip | Clock::Step => {}
+                Clock::Clip | Clock::Step | Clock::Frame => {}
+            }
+            let intro = options.loop_from;
+            let length = self.durations[pose.base.clip];
+            if intro > 0. && intro < length && pose.base.elapsed >= length {
+                pose.base.elapsed = intro + (pose.base.elapsed - intro).rem_euclid(length - intro);
             }
         }
-        if options.clock == Clock::Step && !pose.base.looping {
-            // A step can straddle the hold marker. Clamp the displayed sample
-            // so fractional frame times never let a held paw jump past it.
-            let length = self.durations[pose.base.clip];
-            let limit = if self.held != 0 {
-                options.hold.unwrap_or(length)
-            } else {
-                length
-            };
-            pose.base.elapsed = (pose.base.elapsed + seconds * 1000.).min(limit);
+        // Step clocks sample the end of this frame. A held track may never
+        // advance past its own marker, including on independent bone layers.
+        let sample = |play: &mut Track, active: Option<Active>| {
+            let options = self.policies[play.clip].motion;
+            if !play.looping && options.clock == Clock::Step {
+                let length = self.durations[play.clip];
+                let limit = if active.is_some_and(|a| self.held & a.button != 0) {
+                    options.hold.unwrap_or(length)
+                } else {
+                    length
+                };
+                play.elapsed = (play.elapsed + seconds * 1000.).min(limit);
+            }
+        };
+        sample(pose.overlay.as_mut().unwrap_or(&mut pose.base), self.active);
+        for (layer, active) in pose.layers.iter_mut().zip(self.lanes) {
+            if let Some(play) = layer {
+                sample(play, active)
+            }
         }
         pose
     }

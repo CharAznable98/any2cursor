@@ -3,11 +3,12 @@ import works from '../../examples/works.json' with {type:'json'};
 import {readFileSync} from 'node:fs';
 import {createSession} from '../../review/sdk.mjs';
 const out=o=>console.log(JSON.stringify(o));
-function emit(session,atMs,events){
- const {playback:p,center,yaw}=session.frame(atMs);
+function emit(session,atMs,events,prop){
+ const {playback:p,center,yaw}=session.frame(atMs,undefined,prop);
  const b=p.underlay??p;
  out([atMs,events,center.x,center.y,yaw,p.event,p.clip,p.underlay?.clip??null,b.phase??null,b.partnerWeight??null,
-   session.inspect().state,p.loop,p.startedMs,p.mirrorX??false,b.elapsedMs??atMs-b.startedMs,b.rate??1]);
+   session.inspect().state,p.loop,p.startedMs,p.mirrorX??false,b.elapsedMs??atMs-b.startedMs,b.rate??1,
+   (p.layers??[]).map(t=>t?[t.clip,t.elapsedMs??atMs-t.startedMs]:null),p.elapsedMs??atMs-p.startedMs,prop??null]);
 }
 for(const example of Object.values(works)){
  const read=name=>readFileSync(new URL('../../examples/'+example+'/'+name,import.meta.url));
@@ -26,7 +27,7 @@ for(const example of Object.values(works)){
    for(let i=0;i<=seconds*hz;i++){
     const t=i/hz,atMs=t*1000;
     const events=samples(t,i);
-    for(const [type,x,y,buttons=0,wheelY=0]of events)session.accept({seq:++seq,display,type,atMs,point:{x,y},buttons,wheelY});
+    for(const [type,x,y,buttons=0,wheelY=0]of events)session.accept({seq:++seq,display,type,atMs,point:{x,y},buttons,wheelY,value:wheelY});
     emit(session,atMs,events);
    }
   }
@@ -43,6 +44,13 @@ for(const example of Object.values(works)){
   if(hz===60&&size===96){
    const wake=original.recognition.inactiveAfterMs/1000+.5;
    run('base',wake+2,(t,i)=>i===0||i===wake*hz?[['motion',x+Math.floor(t),y]]:[]);
+   if(example==='midnight'){
+    // Keep the original activity clock running while the host is busy.
+    // An expired play window must not be replayed when the host clears.
+    const busy=new Map([[0,[['motion',x,y]]],[5*hz,[['busy',x,y,0,1]]],[45*hz,[['busy',x,y,0,0]]],
+      [48*hz,[['busy',x,y,0,1]]],[80*hz+8,[['busy',x,y,0,0]]],[84*hz,[['motion',x-20,y+26]]]]);
+    run('base',86,(_,i)=>busy.get(i)??[]);
+   }
   }
  }
 }
@@ -131,5 +139,53 @@ for (const hz of [30,60,120]) for (const damping of [undefined,.62,1,1.8]) {
   if(t>8.5&&t<9.1)events.push(['wheel',x,y,0,t<8.8?3:-2]);
   for(const [type,x,y,buttons,wheelY]of events)session.accept({seq:++seq,display,type,atMs,point:{x,y},buttons,wheelY});
   emit(session,atMs,events);
+ }
+}
+
+// Layered reactions, completion chains and system input all share one clock.
+// Feed real timestamped host samples to both independent implementations.
+for(const hz of [30,60,120])for(const singleClick of ['immediate','wait']){
+ const size=120;
+ const work={
+  title:'信号与局部动画',model:'model.glb',position:{mode:'fixed',x:.5,y:.5},
+  events:{idle:'rest',systemBusy:'pose',volumeChanged:'voice',rightClick:'gait',rightDoubleClick:'pose',
+    middleDown:'arm',middleLongPress:'gesture',leftDown:'gesture',wheel:'scroll'},
+  recognition:{singleClick,wheelAxis:'both',wheelMode:'both',wheelUnits:'steps',dragButton:'middle',releaseMode:'both',
+    idleDistance:.2,dragThreshold:'above',idleResetOn:['motion','press','wheel']},
+  motion:{clips:{arm:{clock:'frame',holdAtMs:70},voice:{reenterMs:100,clock:'step'}}},
+  eventOptions:{rightClick:{setState:'touched'},middleDown:{activePriority:1,cancelOn:['dragStart']}},
+  clipOptions:{arm:{nodes:['wrist'],layer:1},blink:{nodes:['face'],layer:2}},
+  rules:[
+    {id:'blink',clip:'blink',when:{schedule:{clock:'timeMs',afterMs:[200,470],repeatMs:[360,700]}}},
+    {id:'after',when:{finished:'voice'},setState:'talked'},
+    {id:'quiet',when:{schedule:{clock:'quietMs',afterMs:[350,420],durationMs:[500,800],repeatMs:[100,200]}},
+      priority:8,clip:'gesture',choices:['gait','pose'],play:'loop',retry:'whileTrue'},
+    {id:'picked',when:{event:'propHeld'},setState:'held'},
+    {id:'touch',when:{all:[{event:'propPresent'},{metric:'propDistance',op:'<',value:22}]},clip:'arm',priority:45},
+    {id:'reaching',when:{pressed:'middle'},clip:'arm',priority:12,retry:'whileTrue'}
+  ]
+ };
+ const times=new Map([...durations,['voice',400],['arm',180],['blink',130]]);
+ const session=createSession(work,times,display,size/2,0,origin);
+ out({work,size,durations:[...times],hz});
+ let seq=0;
+ for(let i=0;i<hz*12;i++){
+   const atMs=1000*i/hz,events=[],u=i%(hz*4);
+   const send=(type,buttons=0,value=0)=>events.push([type,origin.x,origin.y,buttons,value]);
+   if(!i)send('motion');
+   if(!u)send('volumeInit',0,.33);
+   if(u===2)send('busy',0,2);
+   if(u===8||u===12)send('volume',0,u===8?.05:.65);
+   if(u===9)send('typing');
+   if(u===16)send('busy',0,-1);
+   if(u===hz)send('middleDown',4);
+   if(u===hz*2)send('middleUp');
+   if(u===2*hz+3)send('wheelX',0,-3);
+   if(u===2*hz+7||u===2*hz+10)send('rightDown',2);
+   if(u===2*hz+8||u===2*hz+11)send('rightUp');
+   const prop=u>hz*3?{held:u%8===2,speed:25,distance:u%35}:null;
+   for(const [type,x,y,buttons,value] of events)
+     session.accept({seq:++seq,display,type,atMs,point:{x,y},buttons,value,wheelX:value,wheelY:value});
+   emit(session,atMs,events,prop);
  }
 }

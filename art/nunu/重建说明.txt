@@ -5,10 +5,10 @@
 图像由程序和三维几何生成，不需要参考照片作为贴图。
 
 1. 安装 Python 3.12 及 numpy、scipy、matplotlib，准备 C++17 编译器和 Node.js 22 或更新版本。
-2. 在 review 目录运行 npm ci，安装已锁定版本的编辑器依赖。
+2. 在 review 目录运行 npm ci，安装锁定版本的校验和预览依赖。
 3. 在 art/nunu 目录运行 bash make.sh models，桌面模型写入 examples/nunu-desktop，精细模型写入 art/nunu/build/detail。完成后可在 review 目录运行 npm test 核对规则示例和 SDK。
-4. 如需离线查看页，运行 bash make.sh preview。输出在 art/nunu/build 与 review/dist。
+4. 如需离线查看页，运行 bash make.sh preview。输出在 art/nunu/build。
 5. 如需可编辑的原工程，准备 Blender 4.3.2，运行 bash make.sh blend。文件生成在 art/nunu/build/Kotone-Nunu.blend。
 6. 继续渲染静帧、录制转台或检查成品时，请参考 art/nunu/BUILD.md。
 
-源码包含编辑器所需的 Midnight 示例。琴音努努的 Blender 工程、GLB、HTML、效果图和视频均可在本地生成。仅重做模型时，可跳过第 2、4、5 步。
+源码包含用于交叉验证的 Midnight 示例。琴音努努的 Blender 工程、GLB、HTML、效果图和视频均可在本地生成。仅重做模型时，可跳过第 2、4、5 步。

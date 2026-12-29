@@ -21,7 +21,6 @@ preview() {
   node verify_model.mjs
   node verify_model.mjs --compact
   node bundle.mjs
-  (cd ../../review && node build.mjs --nunu)
 }
 blend() {
   SAVE=1 SPP=128 W=1250 H=1440 ANGLE=-23 TILT=5 SHOTS='' \

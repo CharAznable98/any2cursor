@@ -3,6 +3,7 @@
 use crate::{
     expression::Expression,
     manifest::{self, EVENTS},
+    schedule::Schedule,
     Fields, Result,
 };
 use glam::DVec2;
@@ -37,8 +38,49 @@ pub const FREE: u64 = 1 << 24;
 pub const SCROLLING: u64 = 1 << 25;
 pub const GENTLE: u64 = 1 << 26;
 pub const STRONG: u64 = 1 << 27;
-pub const LEVELS: u64 = IDLE | MOVE | INACTIVE | DRAG | CHASE | FREE | SCROLLING;
-pub const METRICS: [&str; 27] = [
+pub const RIGHT_CLICK: u64 = 1 << 28;
+pub const RIGHT_DOUBLE: u64 = 1 << 29;
+pub const RIGHT_LONG: u64 = 1 << 30;
+pub const MIDDLE_CLICK: u64 = 1 << 31;
+pub const MIDDLE_DOUBLE: u64 = 1 << 32;
+pub const MIDDLE_LONG: u64 = 1 << 33;
+pub const BUSY: u64 = 1 << 34;
+pub const VOLUME: u64 = 1 << 35;
+pub const TYPING: u64 = 1 << 36;
+pub const FINISHED: u64 = 1 << 37;
+pub const HORIZONTAL: u64 = 1 << 38;
+pub const CANCEL_INPUT: u64 = 1 << 39;
+pub const CANCEL_RELEASE: u64 = 1 << 40;
+pub const VOLUME_INIT: u64 = 1 << 41;
+// Transport-only wheel markers are stripped by Player::input. Reuse
+// the axis bits so the upper 16 bits stay reserved for independent orbits.
+const DETENT: u64 = 1 << 42;
+const PRECISE: u64 = 1 << 43;
+pub const WHEEL_WIN: u64 = WHEEL | DETENT;
+pub const HORIZONTAL_WIN: u64 = HORIZONTAL | DETENT;
+pub const WHEEL_PRECISE: u64 = WHEEL | PRECISE;
+pub const HORIZONTAL_PRECISE: u64 = HORIZONTAL | PRECISE;
+pub const SCROLL_FRAME: u64 = 1 << 44;
+pub const FRAME: u64 = 1 << 45;
+pub const PROP_PRESENT: u64 = 1 << 46;
+pub const PROP_HELD: u64 = 1 << 47;
+const ORBIT_FIRST: usize = 48;
+const ORBIT_LIMIT: usize = u64::BITS as usize - ORBIT_FIRST;
+pub const SYSTEM: u64 = BUSY | VOLUME | TYPING | VOLUME_INIT;
+pub const DEFAULT_PRIORITY: f64 = 50.;
+pub const BUTTON_PRIORITY: f64 = 40.;
+pub const LEVELS: u64 = PROP_PRESENT
+    | PROP_HELD
+    | BUSY
+    | IDLE
+    | MOVE
+    | INACTIVE
+    | DRAG
+    | CHASE
+    | FREE
+    | SCROLLING
+    | SCROLL_FRAME;
+pub const METRICS: [&str; 36] = [
     "speed",
     "acceleration",
     "direction",
@@ -66,19 +108,56 @@ pub const METRICS: [&str; 27] = [
     "stateMs",
     "orbitDegrees",
     "wheelY",
+    "wheelX",
+    "volume",
+    "quietMs",
+    "timeMs",
+    "clipMs",
+    "propSpeed",
+    "propDistance",
+    "beforeMoveDistance",
+    "beforeMoveRadiusRatio",
 ];
 pub fn signal(k: &str) -> Option<u64> {
     match k {
+        "frame" => Some(FRAME),
+        "propPresent" => Some(PROP_PRESENT),
+        "propHeld" => Some(PROP_HELD),
         "motion" => Some(MOTION),
         "scroll" => Some(SCROLL),
         "chasing" => Some(CHASE),
         "freeChase" => Some(FREE),
         "scrolling" => Some(SCROLLING),
+        "scrollFrame" => Some(SCROLL_FRAME),
         "gentleShake" => Some(GENTLE),
         "strongShake" => Some(STRONG),
-        _ => EVENTS.iter().position(|(id, _)| *id == k).map(|i| 1 << i),
+        _ => EVENTS
+            .iter()
+            .position(|(id, _)| *id == k)
+            .map(|i| 1 << if i < 21 { i } else { i + 7 }),
     }
 }
+pub fn signal_names(bits: u64) -> Vec<&'static str> {
+    manifest::EVENTS
+        .iter()
+        .map(|(name, _)| *name)
+        .chain([
+            "motion",
+            "scroll",
+            "chasing",
+            "freeChase",
+            "scrolling",
+            "scrollFrame",
+            "frame",
+            "gentleShake",
+            "strongShake",
+            "propPresent",
+            "propHeld",
+        ])
+        .filter(|k| signal(k).is_some_and(|mask| mask & bits != 0))
+        .collect()
+}
+
 pub fn metric(k: &str) -> Option<usize> {
     METRICS.iter().position(|id| *id == k)
 }
@@ -103,13 +182,19 @@ pub fn metric_watch(i: usize) -> u64 {
         22 => RU,
         23 => MU,
         25 => ORBIT,
+        28 => VOLUME,
+        29 => TYPING,
         _ => 0,
     }
 }
 pub struct Inputs<'a> {
     pub now: f64,
     pub events: u64,
-    pub metrics: &'a [f64; 27],
+    pub metrics: &'a [f64; METRICS.len()],
+    pub seed: &'a mut u32,
+    pub finished: Option<usize>,
+    pub playing: u64,
+    pub anchors: &'a [DVec2],
     pub size: f64,
     pub held: u8,
     pub state: &'a str,
@@ -127,6 +212,8 @@ struct OrbitSpec {
     consistency: f64,
     gap: f64,
     rearm: f64,
+    step: f64,
+    allow_buttons: bool,
 }
 impl OrbitSpec {
     fn parse(o: &V) -> Result<Self> {
@@ -144,6 +231,8 @@ impl OrbitSpec {
             consistency: o.num("consistency", 0.8),
             gap: o.num("maxGapMs", 200.),
             rearm: o.num("rearmMs", 400.),
+            step: o.num("maxStep", 90.),
+            allow_buttons: o.flag("allowButtons"),
         };
         if spec.min >= spec.max || !spec.dip && spec.max > 50. || spec.gap > spec.window {
             return Err("请检查环绕半径和允许间隔".into());
@@ -185,6 +274,16 @@ impl Orbit {
             self.angle
         }
     }
+    pub fn effective(&self) -> V {
+        let o = &self.spec;
+        json!({"degrees":o.degrees,"withinMs":o.window,"unit":if o.dip{"dip"}else{"radius"},
+            "minRadius":o.min,"maxRadius":o.max,"consistency":o.consistency,"maxStep":o.step,
+            "maxGapMs":o.gap,"rearmMs":o.rearm,"allowButtons":o.allow_buttons,
+            "direction":match o.dir{1=>"cw",-1=>"ccw",_=>"either"}})
+    }
+    pub fn allows_buttons(&self) -> bool {
+        self.spec.allow_buttons
+    }
     pub fn sample(&mut self, t: f64, p: DVec2, center: DVec2, r: f64, playing: bool) -> u64 {
         let v = p - center;
         let dist = v.length() / if self.spec.dip { 1. } else { r };
@@ -211,7 +310,7 @@ impl Orbit {
             .map_or(0., |(_, a)| a.perp_dot(v).atan2(a.dot(v)))
             .to_degrees();
         self.prev = Some((p, v));
-        if delta.abs() > 90. + 1e-7 {
+        if delta.abs() > self.spec.step + 1e-7 {
             self.history.clear();
         }
         while self
@@ -289,7 +388,10 @@ impl Edge {
 #[derive(Clone)]
 enum Condition {
     Event(u64),
-    Region(bool, DVec2, DVec2),
+    Region(bool, DVec2, DVec2, Option<usize>),
+    Schedule(Schedule),
+    Finished(usize),
+    Playing(usize),
     Compare(usize, String, f64),
     Button(u8),
     State(String),
@@ -342,10 +444,29 @@ impl Condition {
             _ => (),
         }
     }
+    fn accept(&mut self, t: f64, seed: &mut u32) {
+        match self {
+            Self::Schedule(s) => s.accept(t, seed),
+            Self::Group(_, items) => {
+                for item in items {
+                    item.accept(t, seed)
+                }
+            }
+            Self::Not(node) | Self::Hold(node, ..) => node.accept(t, seed),
+            Self::Count(edge, ..) => edge.node.accept(t, seed),
+            Self::Sequence(steps, ..) => {
+                for item in steps {
+                    item.node.accept(t, seed)
+                }
+            }
+            _ => {}
+        }
+    }
     fn pulse(&self) -> bool {
         match self {
             Self::Event(e) => e & LEVELS == 0,
-            Self::Count(..) | Self::Sequence(..) => true,
+            Self::Count(..) | Self::Sequence(..) | Self::Finished(_) => true,
+            Self::Schedule(timer) => timer.pulse(),
             Self::Group(true, items) => items.iter().any(Self::pulse),
             Self::Group(false, items) => items.iter().all(Self::pulse),
             Self::Expr(e) => e.pulse_only,
@@ -363,8 +484,30 @@ impl Condition {
                     Level
                 }
             }
-            Self::Region(ellipse, c, w) => {
-                let d = (DVec2::new(f.metrics[9], f.metrics[10]) / f.size + DVec2::splat(0.5) - *c)
+            Self::Schedule(timer) => {
+                if !timer.read(f) {
+                    Off
+                } else if timer.pulse() {
+                    Pulse
+                } else {
+                    Level
+                }
+            }
+            Self::Playing(clip) => level(f.playing & (1 << *clip) != 0),
+            Self::Finished(clip) => {
+                if f.finished == Some(*clip) {
+                    Pulse
+                } else {
+                    Off
+                }
+            }
+            Self::Region(ellipse, c, w, node) => {
+                let origin = node.map_or(DVec2::ZERO, |i| {
+                    f.anchors.get(i).copied().unwrap_or(DVec2::NAN)
+                });
+                let d = (DVec2::new(f.metrics[9], f.metrics[10]) / f.size + DVec2::splat(0.5)
+                    - *c
+                    - origin)
                     * 2.
                     / *w;
                 level(
@@ -482,6 +625,7 @@ pub struct Stride {
 #[derive(Copy, Clone, Default, PartialEq, Debug)]
 pub enum Facing {
     #[default]
+    Auto,
     Front,
     Pointer,
     Heading,
@@ -499,6 +643,20 @@ pub enum Interrupt {
 pub struct Rule {
     pub id: String,
     pub priority: f64,
+    pub active_priority: f64,
+    pub order: f64,
+    pub rest: bool,
+    pub block_orbit: bool,
+    pub cancel_on: u64,
+    pub explicit_cancel: bool,
+    pub cancel_clips: u64,
+    pub restart: Restart,
+    pub retry_mode: Retry,
+    pub choices: Vec<usize>,
+    pub selected: Option<usize>,
+    pub lane: usize,
+    pub matched: bool,
+    pub candidate: bool,
     pub cooldown: f64,
     pub preset: bool,
     pub looping: bool,
@@ -519,8 +677,27 @@ pub struct Program {
     pub trackers: Vec<Orbit>,
     pub needs: u64,
     pub idle: usize,
+    pub anchors: Vec<String>,
+    names: Vec<String>,
 }
 impl Rule {
+    pub(crate) fn accept(&mut self, t: f64, seed: &mut u32) {
+        self.last = t;
+        self.when.accept(t, seed);
+    }
+    // A level which already entered may resume without applying its side
+    // effects again. A loop waiting for its first visible frame must still
+    // commit its state and make a fresh choice when it wins.
+    pub(crate) fn blocked(&mut self, entered: bool, persistent: bool, by_active: bool) {
+        if !entered || !persistent {
+            return;
+        }
+        if self.retry_mode == Retry::Drop {
+            self.allowed = false;
+        } else {
+            self.retry = by_active || self.looping || self.retry_mode == Retry::WhileTrue;
+        }
+    }
     pub fn progress(&self, now: f64, orbits: &[Orbit]) -> String {
         let mut hints = vec![];
         let left = self.last + self.cooldown - now;
@@ -534,6 +711,32 @@ impl Rule {
         hints.join("  ·  ")
     }
 }
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Restart {
+    Always,
+    Finish,
+    Higher,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Retry {
+    Active,
+    WhileTrue,
+    Drop,
+}
+impl Retry {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::WhileTrue => "whileTrue",
+            Self::Drop => "drop",
+        }
+    }
+}
+#[derive(Default)]
+pub struct Winners {
+    pub transition: Option<usize>,
+    pub playback: [Option<Winner>; 5],
+}
 #[derive(Clone, Copy)]
 pub struct Winner {
     pub i: usize,
@@ -541,11 +744,13 @@ pub struct Winner {
     pub persistent: bool,
 }
 impl Program {
-    pub fn evaluate(&mut self, f: &mut Inputs) -> Option<Winner> {
-        let mut best = None;
+    pub fn evaluate(&mut self, f: &mut Inputs) -> Winners {
+        let mut best = Winners::default();
         for (i, item) in self.rules.iter_mut().enumerate() {
             let value = item.when.read(f);
             let entered = value == Pulse || (value == Level && (!item.high || item.retry));
+            item.matched = value != Off;
+            item.candidate = false;
             item.retry = false;
             item.high = value == Level;
             if value == Off {
@@ -555,8 +760,29 @@ impl Program {
             if entered {
                 item.allowed = f.now - item.last >= item.cooldown;
             }
-            if item.allowed && (entered || item.looping) && best.is_none() {
-                best = Some(Winner {
+            // A persistent condition may request another chance after a
+            // cooldown, a competing rule, or a protected action. Pulses never
+            // reappear as stale input on a later frame.
+            let retry = entered && value == Level && item.retry_mode == Retry::WhileTrue;
+            if retry && !item.allowed {
+                item.retry = true;
+            }
+            if item.allowed && (entered || item.looping) {
+                item.candidate = true;
+                if item.clip.is_none() {
+                    if best.transition.is_some() {
+                        item.retry = retry
+                    } else {
+                        best.transition = Some(i);
+                    }
+                    continue;
+                }
+                let lane = &mut best.playback[item.lane];
+                if lane.is_some() {
+                    item.blocked(entered, value == Level, false);
+                    continue;
+                }
+                *lane = Some(Winner {
                     i,
                     entered,
                     persistent: value == Level,
@@ -576,11 +802,46 @@ impl Program {
             self.needs |= id;
             return Ok(Event(id));
         }
+        if let Some(t) = c.get("schedule") {
+            if t["clock"] == "quietMs" {
+                self.needs |= TYPING
+            }
+            let timer = crate::schedule::Schedule::new(t)?;
+            self.needs |= timer.blocked_by;
+            return Ok(Schedule(timer));
+        }
+        if let Some(name) = c["playing"].as_str() {
+            return Ok(Playing(
+                self.names
+                    .iter()
+                    .position(|n| n == name)
+                    .ok_or_else(|| format!("找不到对应动画「{name}」"))?,
+            ));
+        }
+        if let Some(name) = c["finished"].as_str() {
+            self.needs |= FINISHED;
+            return Ok(Finished(
+                self.names
+                    .iter()
+                    .position(|n| n == name)
+                    .ok_or_else(|| format!("找不到对应动画「{name}」"))?,
+            ));
+        }
         if let Some(region) = c.get("region") {
+            let node = region["node"].as_str().map(|name| {
+                self.anchors
+                    .iter()
+                    .position(|n| n == name)
+                    .unwrap_or_else(|| {
+                        self.anchors.push(name.into());
+                        self.anchors.len() - 1
+                    })
+            });
             return Ok(Region(
                 region["shape"] == "ellipse",
                 DVec2::new(region.num("x", 0.), region.num("y", 0.)),
                 DVec2::new(region.num("width", 0.), region.num("height", 0.)),
+                node,
             ));
         }
         if let Some(name) = c["metric"].as_str() {
@@ -604,10 +865,10 @@ impl Program {
             if let Some(s) = self.trackers.iter().find(|s| s.spec == spec) {
                 return Ok(Event(s.event));
             }
-            if self.trackers.len() >= 16 {
+            if self.trackers.len() >= ORBIT_LIMIT {
                 return Err("独立环绕最多 16 组".into());
             }
-            let id = 1 << (28 + self.trackers.len());
+            let id = 1 << (ORBIT_FIRST + self.trackers.len());
             self.trackers.push(Orbit::new(spec, id));
             return Ok(Event(id));
         }
@@ -650,44 +911,68 @@ impl Program {
         Err("不支持的条件".into())
     }
     pub fn compile(work: &V, names: &[String]) -> Result<Self> {
+        if names.len() > 64 {
+            return Err("一个作品最多 64 段动画".into());
+        }
         manifest::validate(work, names)?;
         let orbit = OrbitSpec::parse(&work["recognition"]["orbit"])?;
         let mut p = Self {
             rules: Vec::new(),
             trackers: Vec::new(),
-            needs: 0,
+            needs: if work["motion"]
+                .items("drivers")
+                .iter()
+                .any(|d| d["source"] == "volume")
+            {
+                VOLUME
+            } else {
+                0
+            },
             idle: 0,
+            anchors: Vec::new(),
+            names: names.to_vec(),
         };
         let mut ids = std::collections::HashSet::new();
         let mut count = 0;
         let index = |name: &str| names.iter().position(|s| s == name);
         let mut all = work.items("rules").to_vec();
-        for (i, (key, _)) in EVENTS.iter().enumerate() {
-            if let Some(clip) = work["events"][*key].as_str() {
-                let bit = 1u64 << i;
+        for (key, _) in EVENTS {
+            if let Some(clip) = work["events"][key].as_str() {
+                let bit = signal(key).unwrap();
                 let priority = match bit {
                     IDLE => 0,
                     MOVE => 2,
-                    INACTIVE => 3,
+                    INACTIVE | BUSY => 3,
                     DRAG => 5,
                     STOP => 10,
                     WAKE => 20,
                     WHEEL | WHEEL_UP | WHEEL_DOWN => 30,
                     _ => 40,
                 };
-                all.push(json!({"id":key,"clip":clip,"play":if bit&LEVELS!=0{"loop"}else{"once"},"when":{"event":key},"priority":priority,"cooldownMs":if bit==ORBIT{work["recognition"].num("orbitCooldownMs",0.)}else{0.}}));
+                let mut item = json!({"id":key,"clip":clip,"play":if bit&LEVELS!=0{"loop"}else{"once"},"when":{"event":key},"priority":priority,"cooldownMs":if bit==ORBIT{work["recognition"].num("orbitCooldownMs",0.)}else{0.}});
+                if let Some(opts) = work["eventOptions"][key].as_object() {
+                    item.as_object_mut().unwrap().extend(opts.clone());
+                }
+                all.push(item);
             }
         }
         for (i, r) in all.iter().enumerate() {
             let preset = i >= work.items("rules").len();
             let id = r.text("id");
-            if !preset && (signal(id).is_some() || id.starts_with("orbit#") || !ids.insert(id)) {
+            // Keep the original 28 reserved signals. New signals must not
+            // invalidate an existing rule ID unless a preset actually uses it.
+            if !preset
+                && (signal(id).is_some_and(|bit| bit <= STRONG)
+                    || work["events"].get(id).is_some()
+                    || id.starts_with("orbit#")
+                    || !ids.insert(id))
+            {
                 return Err(format!("规则名称冲突「{id}」"));
             }
             let (needs, orbits) = (p.needs, p.trackers.len());
             let when = p
                 .build(&r["when"], 0, &mut count)
-                .map_err(|e| format!("{id} · {e}"))?;
+                .map_err(|e| format!("/rules/{i}/when · {id} · {e}"))?;
             let looping = r["play"] == "loop";
             let hold = r.flag("holdPosition");
             let clip = index(r.text("clip"));
@@ -696,16 +981,12 @@ impl Program {
             {
                 return Err(format!("请检查「{id}」的循环、持续条件和播放方式"));
             }
-            if r["enabled"] == false {
-                p.needs = needs;
-                p.trackers.truncate(orbits);
-                continue;
-            }
             let facing = match r.text("facing") {
                 "pointer" => Facing::Pointer,
                 "heading" => Facing::Heading,
                 "mirror" => Facing::Mirror,
-                _ => Facing::Front,
+                "front" => Facing::Front,
+                _ => Facing::Auto,
             };
             let stride = r.get("stride").map(|s| {
                 let w = &s["walk"];
@@ -719,9 +1000,77 @@ impl Program {
                     walk_at: w.num("walkAt", 0.),
                 }
             });
+            let event = signal(r["when"].text("event")).unwrap_or_default();
+            let lane = work["clipOptions"][r.text("clip")].num("layer", 0.) as usize;
+            if lane > 0 && (looping || hold || r.get("facing").is_some()) {
+                return Err(format!(
+                    "{id} · 独立骨骼层只支持单次播放，位置和朝向由基础层决定"
+                ));
+            }
+            if r["enabled"] == false {
+                p.needs = needs;
+                p.trackers.truncate(orbits);
+                // Keep the node references for import validation, but do not subscribe to events.
+                continue;
+            }
+            let explicit_cancel = r.get("cancelOn").is_some();
+            let cancel_on = if explicit_cancel {
+                r.items("cancelOn").iter().fold(0, |mask, v| {
+                    mask | match v.as_str().unwrap() {
+                        "input" => CANCEL_INPUT,
+                        "motion" => MOTION,
+                        "release" => CANCEL_RELEASE,
+                        "dragStart" => DRAG_START,
+                        "chase" => CHASE,
+                        _ => 0,
+                    }
+                })
+            } else {
+                match event {
+                    STOP => MOTION,
+                    DRAG_START => CANCEL_RELEASE,
+                    _ => 0,
+                }
+            };
+            // A cancellation can be the only consumer of the drag recognizer.
+            p.needs |= cancel_on & DRAG_START;
+            let choices = r
+                .items("choices")
+                .iter()
+                .filter_map(|v| index(v.as_str()?))
+                .collect();
+            let cancel_clips = r
+                .items("cancelClips")
+                .iter()
+                .filter_map(|v| index(v.as_str()?))
+                .fold(0u64, |mask, i| mask | (1u64 << i));
             p.rules.push(Rule {
+                selected: None,
+                matched: false,
+                candidate: false,
+                order: r.num("order", 0.),
+                rest: r["rest"]
+                    .as_bool()
+                    .unwrap_or(matches!(event, IDLE | INACTIVE)),
+                block_orbit: r["blockOrbit"].as_bool().unwrap_or(event == ORBIT),
+                retry_mode: match r.text("retry") {
+                    "drop" => Retry::Drop,
+                    "whileTrue" => Retry::WhileTrue,
+                    _ => Retry::Active,
+                },
+                restart: match r.text("restart") {
+                    "finish" => Restart::Finish,
+                    "higher" => Restart::Higher,
+                    _ => Restart::Always,
+                },
+                cancel_on,
+                explicit_cancel,
+                cancel_clips,
+                choices,
+                lane,
                 id: id.to_owned(),
-                priority: r.num("priority", 50.),
+                priority: r.num("priority", DEFAULT_PRIORITY),
+                active_priority: r.num("activePriority", r.num("priority", DEFAULT_PRIORITY)),
                 cooldown: r.num("cooldownMs", 0.),
                 preset,
                 looping,
@@ -737,12 +1086,16 @@ impl Program {
                 retry: false,
             });
         }
-        p.rules.sort_by(|a, b| b.priority.total_cmp(&a.priority));
+        p.rules.sort_by(|a, b| {
+            b.priority
+                .total_cmp(&a.priority)
+                .then_with(|| b.order.total_cmp(&a.order))
+        });
         p.idle = p
             .rules
             .iter()
             .position(|r| r.id == "idle")
-            .ok_or("请选择待机动画")?;
+            .ok_or("请在 manifest.json 的 /events/idle 中指定待机动画")?;
         if p.needs & ORBIT != 0 {
             p.trackers.push(Orbit::new(orbit, ORBIT));
         }

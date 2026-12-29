@@ -235,12 +235,13 @@ bool panel_message(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             }
             break;
         case WM_LBUTTONDOWN:kind=1;SetCapture(panel);break;
-        case WM_LBUTTONUP:kind=2;ReleaseCapture();break;
-        case WM_RBUTTONDOWN:kind=3;break;
-        case WM_RBUTTONUP:kind=4;break;
-        case WM_MBUTTONDOWN:kind=5;break;
-        case WM_MBUTTONUP:kind=6;break;
-        case WM_MOUSEWHEEL:kind=7;arg=-GET_WHEEL_DELTA_WPARAM(wp)/120.;ScreenToClient(panel,&pt);break;
+        case WM_LBUTTONUP:kind=2;if(!(wp&(MK_MBUTTON|MK_RBUTTON)))ReleaseCapture();break;
+        case WM_RBUTTONDOWN:kind=3;SetCapture(panel);break;
+        case WM_RBUTTONUP:kind=4;if(!(wp&(MK_MBUTTON|MK_LBUTTON)))ReleaseCapture();break;
+        case WM_MBUTTONDOWN:kind=5;SetCapture(panel);break;
+        case WM_MBUTTONUP:kind=6;if(!(wp&(MK_LBUTTON|MK_RBUTTON)))ReleaseCapture();break;
+        case WM_MOUSEHWHEEL:kind=14;arg=GET_WHEEL_DELTA_WPARAM(wp);ScreenToClient(panel,&pt);break;
+        case WM_MOUSEWHEEL:kind=13;arg=-GET_WHEEL_DELTA_WPARAM(wp);ScreenToClient(panel,&pt);break;
         case WM_MOUSELEAVE:tracking=false;if(GetCapture()==panel)return true;kind=8;pt.x=pt.y=-1;break;
         case WM_SETCURSOR:
             if(LOWORD(lp)==HTCLIENT){SetCursor(LoadCursorW(nullptr,hand?IDC_HAND:IDC_ARROW));return true;}
@@ -254,7 +255,7 @@ bool panel_message(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             else if(wp==VK_NEXT||wp==VK_DOWN)arg=6;
             else if(wp==VK_LEFT||wp==VK_RIGHT)arg=wp==VK_LEFT?10:11;
             else if(wp==VK_HOME)arg=12;
-            else if(GetKeyState(VK_CONTROL)&0x8000)arg=wp=='O'?7:wp=='S'?8:wp=='Z'?9:0;
+            else if(GetKeyState(VK_CONTROL)&0x8000)arg=wp=='O'?7:wp=='S'?8:0;
             if(!arg)return false;
             break;
         default:return false;

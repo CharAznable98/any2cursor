@@ -23,7 +23,8 @@ void a2c_message(const char *text){
 void displays(char *json,size_t n){assert(n>2);strcpy(json,"[]");}
 enum LoginState login_item(int change){assert(change==-1);return LOGIN_OFF;}
 void dialog_request(const struct Request *r){(void)r;dispatch();}
-void menu_state(bool loaded,bool paused,bool styled){(void)loaded;(void)paused;(void)styled;}
+void show_prop(const struct PropDraw *p){assert(!p);}
+void menu_state(bool loaded,bool paused,bool styled,const char *prop){(void)prop;(void)loaded;(void)paused;(void)styled;}
 void quit_app(void){}
 void play_audio(const uint8_t *data,size_t n){assert(!data&&!n);}
 bool shortcut(bool on){hotkey=on;return true;}
@@ -35,7 +36,7 @@ void stop_actor(void){++stops;}
 void move_actor(int x,int y,int w,int h){assert(x==-77&&y==1&&w==101&&h==101);++moves;}
 unsigned physical_side(unsigned n){return 2*n;}
 bool a2c_tick(double t,const char *message,struct Tick *r){
-    *r=(struct Tick){-77,1,101,t>=80,!strcmp(message,"draw"),60};
+    *r=(struct Tick){-77,1,101,t>=80,!strcmp(message,"draw"),60,{0}};
     return true;
 }
 void a2c_present(uint32_t n){assert(n==202);++presents;}

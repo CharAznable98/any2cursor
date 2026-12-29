@@ -167,24 +167,14 @@ test('clip behavior and gait options are optional and scoped to a named animatio
     assert.throws(()=>check(stride({...walk,...patch})),{code:'SCHEMA'});
 });
 
-test('author-selected companion actions preserve unrelated mappings, settings and the source',async()=>{
-  const {withCompanionActions,newWork}=await import('./author.mjs');
-  const source=newWork('伙伴',['a','b']);
-  source.events.rightDown='a';
-  source.clipOptions={b:{hint:'轻触',interrupt:'move'}};
-  const before=structuredClone(source);
-  const mapped=withCompanionActions(source,{run:'a',walk:'b',touch:'b',wave:'a',rest:'a'});
-  assert.deepEqual(source,before);
-  assert.doesNotThrow(()=>checkWork(mapped,['a','b'],validate));
-  assert.equal(mapped.events.rightDown,'a');
-  assert.equal(mapped.events.middleDown,'a');
-  assert.equal(mapped.rules[0].stride.walk.clip,'b');
-  assert.equal(mapped.rules[1].holdPosition,true);
-  assert.deepEqual(mapped.clipOptions.b,source.clipOptions.b);
-  assert.equal(mapped.clipOptions.a.interrupt,'input');
-  assert.equal(withCompanionActions(source,{wave:'b'}).rules,undefined);
-  for(const actions of [{},{walk:'a'},{walk:'a',run:'a'},{rest:'a',restMs:6500}])
-    assert.throws(()=>withCompanionActions(source,actions));
-  assert.throws(()=>withCompanionActions(mapped,{run:'b'}));
-  assert.throws(()=>withCompanionActions(rest,{run:'a'}));
+test('external configurations determine both idle and click actions without modifying the source',()=>{
+  const original={...rest,events:{idle:'b',middleDown:'a'},clipLabels:{a:'挥手',b:'待机'}};
+  const text=serializeManifest(original);
+  const work=parseManifest(bytes(text));
+  const selected=checkWork(work,['a','b'],validate);
+  assert.deepEqual(selected,original);
+  assert.equal(serializeManifest(work),text);
+  for(const events of [{},{middleDown:'a'},{idle:'missing'}]){
+    assert.throws(()=>check({events}));
+  }
 });

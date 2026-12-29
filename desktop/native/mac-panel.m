@@ -9,7 +9,9 @@ static NSInteger choice;
 static double scale=1.0;
 
 double panel_time(void){
-    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
+    // NSEvent.timestamp is uptime. Keep frame and input timestamps comparable
+    // even after sleep so a new prop can reject clicks made before it existed.
+    struct timespec t;clock_gettime(CLOCK_UPTIME_RAW,&t);
     return t.tv_sec*1000.0+t.tv_nsec/1e6;
 }
 static NSString *str(const char *bytes){return bytes?[NSString stringWithUTF8String:bytes]:@"";}
@@ -110,7 +112,14 @@ static Board *board;
 }
 - (void)mouse:(NSEvent *)event kind:(unsigned)kind{
     NSPoint p=[self convertPoint:[event locationInWindow] fromView:nil];
-    double amount=kind==7?-[event scrollingDeltaY]/([event hasPreciseScrollingDeltas]?46.0:1.0):0;
+    double amount=0;
+    if(kind==7){
+        double y=-[event scrollingDeltaY],x=-[event scrollingDeltaX];
+        bool horizontal=x!=0&&(!y||(actor_policy()&WHEEL_X));
+        amount=horizontal?x:y;
+        kind=[event hasPreciseScrollingDeltas]?(horizontal?12:11):(horizontal?10:7);
+        if(!amount)return;
+    }
     bool link=a2c_event(kind,p.x/scale,p.y/scale,amount,panel_time());
     [(link?[NSCursor pointingHandCursor]:[NSCursor arrowCursor])set];
     dispatch();if(kind)poll_panel();
@@ -135,10 +144,9 @@ static Board *board;
     else if(c==NSDownArrowFunctionKey||c==NSPageDownFunctionKey)code=6;
     else if(c==NSLeftArrowFunctionKey||c==NSRightArrowFunctionKey)code=c==NSLeftArrowFunctionKey?10:11;
     else if(c==NSHomeFunctionKey)code=12;
-    else if([e modifierFlags]&NSEventModifierFlagCommand)code=c=='o'?7:c=='s'?8:c=='z'?9:0;
+    else if([e modifierFlags]&NSEventModifierFlagCommand)code=c=='o'?7:c=='s'?8:0;
     if(code){a2c_event(9,0,0,code,panel_time());dispatch();poll_panel();}
 }
-- (void)undo:(id)sender{(void)sender;a2c_event(9,0,0,9,panel_time());poll_panel();}
 - (void)selected:(NSMenuItem *)item{choice=[item tag];}
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender{
     (void)sender;return NSDragOperationCopy;
@@ -188,21 +196,13 @@ static NSString *ask(NSString *title,NSString *initial,BOOL multi){
     if([alert runModal]!=NSAlertFirstButtonReturn)return nil;
     return multi?[text string]:[field stringValue];
 }
-static NSString *select_file(const struct Request *r){
-    BOOL folder=!strcmp(r->text,"folder");
-    BOOL json=!strcmp(r->text,"json"),zip=!strcmp(r->text,"zip");
-    if(r->op==PICK||folder){
-        NSOpenPanel *picker=[NSOpenPanel openPanel];
-        [picker setCanChooseFiles:!folder];[picker setCanChooseDirectories:folder];
-        [picker setAllowsMultipleSelection:!json&&!folder];
-        if(!folder)[picker setAllowedFileTypes:json?@[@"json"]:@[@"zip",@"glb",@"json"]];
-        if([picker runModal]!=NSModalResponseOK)return nil;
-        return paths([picker URLs]);
-    }
-    NSSavePanel *picker=[NSSavePanel savePanel];
-    [picker setNameFieldStringValue:json?@"manifest.json":zip?@"Any2Cursor.zip":@"model.glb"];
-    [picker setAllowedFileTypes:@[json?@"json":zip?@"zip":@"glb"]];
-    return [picker runModal]==NSModalResponseOK?[[picker URL] path]:nil;
+static NSString *select_file(void){
+    NSOpenPanel *picker=[NSOpenPanel openPanel];
+    [picker setCanChooseFiles:YES];[picker setCanChooseDirectories:NO];
+    [picker setAllowsMultipleSelection:YES];
+    [picker setAllowedFileTypes:@[@"zip",@"glb",@"json"]];
+    if([picker runModal]!=NSModalResponseOK)return nil;
+    return paths([picker URLs]);
 }
 void dialog_request(const struct Request *r){
     if(dialog)return;
@@ -224,7 +224,7 @@ void dialog_request(const struct Request *r){
         [alert addButtonWithTitle:@"确定"];
         if([alert runModal]==NSAlertSecondButtonReturn)result=@"1";
         [alert release];
-    }else if(r->op==PICK||r->op==SAVE)result=select_file(r);
+    }else if(r->op==PICK)result=select_file();
     else result=ask(title,text,r->op==TEXT_BLOCK);
     if(r->op!=ALERT)a2c_reply([result UTF8String]);
     set_dialog(NO);reset_ticks();[panel makeFirstResponder:board];

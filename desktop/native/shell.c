@@ -4,7 +4,11 @@
 #include <stdio.h>
 #include <string.h>
 static bool running,sleeping,active,resting,hotkey,watching,covered,handling,started;
-static unsigned policy;
+static unsigned policy,generation;
+unsigned signal_generation(void){return generation;}
+static uint8_t cursor[CURSOR_BYTES];
+const uint8_t *cursor_data(void){return cursor;}
+unsigned actor_policy(void){return policy;}
 static enum Context context;
 static char excluded[8193],applied,requested;
 static double last_tick;
@@ -16,6 +20,8 @@ void send_text(enum View from,const char *text){(void)from;a2c_message(text);}
 bool is_running(void){return active;}
 void actor_covered(bool value){
     if(!active||value==covered)return;
+    ++generation;
+    if(value)show_prop(NULL);
     covered=value;a2c_message(covered?"covered":"revealed");
 }
 static void rest(bool idle){
@@ -30,6 +36,7 @@ bool can_tick(double now){(void)now;return active;}
 void tick_sent(double now,const char *packet){
     struct Tick t;
     if(!a2c_tick(now,packet,&t))return;
+    show_prop(!covered&&t.prop.side?&t.prop:NULL);
     last_tick=now;
     if(left!=t.x||top!=t.y||side!=t.side){
         left=t.x;top=t.y;side=t.side;move_actor(left,top,side,side);
@@ -52,7 +59,7 @@ void refresh_context(void){
     }
     const bool show=running&&!sleeping&&context!=FULL_SCREEN&&context!=EXCLUDED;
     if(!show&&active){
-        active=false;resting=covered=false;side=0;stop_actor();
+        active=false;resting=covered=false;side=0;show_prop(NULL);stop_actor();
         a2c_message("freeze");play_audio(NULL,0);
     }else if(show&&(!active||applied!=requested)){
         if(!active)a2c_message("rebase");
@@ -66,20 +73,27 @@ void shutdown_actor(void){running=false;refresh_context();}
 void actor_failed(void){shutdown_actor();a2c_message("fault");}
 void suspend_actor(bool paused){sleeping=paused;refresh_context();}
 void display_changed(void){
+    ++generation;
     char message[MAX_LAYOUT+16]="screens ";
     displays(message+8,MAX_LAYOUT);a2c_message(message);reset_ticks();
 }
 static void configure(const struct Request *r){
     const bool loaded=(r->b&1)!=0,paused=(r->b&2)!=0;
     requested=(r->b>>2)==1?'A':(r->b>>2)==2?'X':'S';
-    policy=(unsigned)r->a;
+    if((r->b>>2)==3&&r->size==sizeof cursor&&r->data&&r->data[0]<32&&r->data[1]<32){
+        requested='U';
+        if(applied=='U'&&memcmp(cursor,r->data,sizeof cursor))applied=0;
+        memcpy(cursor,r->data,sizeof cursor);
+    }
+    if(!(r->a&STYLE_ONLY))++generation;
+    policy=(unsigned)r->a&~(unsigned)STYLE_ONLY;
     snprintf(excluded,sizeof excluded,"%s",r->text);
     bool wants=loaded&&(policy&SHORTCUT);
     if(hotkey!=wants){
         bool ok=shortcut(wants);hotkey=wants&&ok;
         a2c_message(ok?"permission ok":"permission denied");
     }
-    menu_state(loaded,paused,requested!='S');
+    menu_state(loaded,paused,requested!='S',r->title);
     running=loaded&&!paused;refresh_context();reset_ticks();
 }
 void dispatch(void){

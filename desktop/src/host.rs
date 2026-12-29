@@ -2,12 +2,11 @@
 //! pointer's displacement from the chosen monitor is converted into DIP.
 use crate::{
     animation::Animator,
-    audio,
     library::{Asset, Prefs},
     player::{Player, Pose, Position},
     render::View,
     rules::*,
-    Result,
+    Fields, Result,
 };
 use glam::DVec2 as Pt;
 use serde::Deserialize;
@@ -19,15 +18,26 @@ pub struct Screen {
     y: f64,
     width: f64,
     height: f64,
-    scale: f64,
+    pub(crate) scale: f64,
+    work: Option<[f64; 4]>,
 }
 impl Screen {
     pub fn layout(json: &str) -> Result<Vec<Self>> {
         let screens: Vec<Screen> = serde_json::from_str(json).map_err(|_| "显示器信息不可用")?;
         if screens.is_empty()
-            || screens
-                .iter()
-                .any(|d| d.scale <= 0. || d.width < 1. || d.height < 1.)
+            || screens.iter().any(|d| {
+                d.scale <= 0.
+                    || d.width < 1.
+                    || d.height < 1.
+                    || d.work.is_some_and(|[l, t, r, b]| {
+                        l >= r
+                            || t >= b
+                            || l < d.x
+                            || t < d.y
+                            || r > d.x + d.width
+                            || b > d.y + d.height
+                    })
+            })
         {
             return Err("无法确定屏幕大小。".into());
         }
@@ -39,7 +49,17 @@ impl Screen {
     fn origin(&self) -> Pt {
         Pt::new(self.x, self.y)
     }
-    fn nearest(screens: &[Screen], p: Pt) -> usize {
+    pub(crate) fn work_area(&self) -> (Pt, Pt) {
+        if let Some([l, t, r, b]) = self.work {
+            (Pt::new(l, t), Pt::new(r, b))
+        } else {
+            (
+                self.origin(),
+                self.origin() + Pt::new(self.width, self.height),
+            )
+        }
+    }
+    pub(crate) fn nearest(screens: &[Screen], p: Pt) -> usize {
         let mut best = f64::INFINITY;
         let mut index = 0;
         for (i, d) in screens.iter().enumerate() {
@@ -116,6 +136,15 @@ impl Sample {
             "25" | "middleDown" => MD,
             "26" | "middleUp" => MU,
             "22" | "wheel" => WHEEL,
+            "wheelX" | "23" => HORIZONTAL,
+            "104" | "wheelPrecise" => WHEEL_PRECISE,
+            "105" | "wheelPreciseX" => HORIZONTAL_PRECISE,
+            "wheelWin" => WHEEL_WIN,
+            "wheelWinX" => HORIZONTAL_WIN,
+            "100" | "busy" | "systemBusy" => BUSY,
+            "103" | "volume" | "volumeChanged" => VOLUME,
+            "102" | "volumeInit" => VOLUME_INIT,
+            "101" | "typing" => TYPING,
             "5" | "6" | "7" | "27" | "motion" => MOTION,
             "reset" => {
                 return Some(Self {
@@ -155,6 +184,7 @@ pub struct Runtime {
     point: Pt,
     buttons: u8,
     clearance: bool,
+    display_size: f64,
 }
 impl Runtime {
     pub fn new(
@@ -164,12 +194,23 @@ impl Runtime {
         cursor: Pt,
         now: f64,
     ) -> Result<Self> {
+        Self::seeded(screens, asset, prefs, cursor, now, None, false)
+    }
+    fn seeded(
+        screens: &[Screen],
+        asset: &Asset,
+        prefs: &Prefs,
+        cursor: Pt,
+        now: f64,
+        seed: Option<u32>,
+        trace: bool,
+    ) -> Result<Self> {
         if screens.is_empty() {
             return Err("没有可用的显示器".into());
         }
         let source = Screen::nearest(screens, cursor);
         let point = (cursor - screens[source].origin()) / screens[source].scale;
-        let pos = Position::from_work(&asset.work);
+        let pos = Position::from_work(asset.work());
         let screen = if matches!(pos, Position::Fixed(_)) {
             screens
                 .iter()
@@ -181,13 +222,19 @@ impl Runtime {
         let size = f64::from(prefs.size);
         let origin = pos.initial(screens[screen].size(), point, size);
         let mut player = Player::new(
-            &asset.work,
+            asset.work(),
             &asset.model.names,
             &asset.model.durations,
             size,
             origin,
             now,
         )?;
+        if trace {
+            player.trace = Some(vec![]);
+        }
+        if let Some(seed) = seed {
+            player.seed = seed.max(1)
+        }
         player.spawn(point, prefs.fps);
         player.input(MOTION, now, point, 0, 0., source == screen);
         Ok(Self {
@@ -197,10 +244,16 @@ impl Runtime {
             last: now,
             buttons: 0,
             point: cursor,
-            clearance: asset.work["position"].get("clearance").is_some(),
+            display_size: size,
+            clearance: asset.work()["position"].get("clearance").is_some(),
         })
     }
     fn accept(&mut self, screens: &[Screen], sample: Sample, t: f64) {
+        if sample.kind & SYSTEM != 0 {
+            self.player
+                .input(sample.kind, t, Pt::ZERO, 0, sample.dy, true);
+            return;
+        }
         let source = Screen::nearest(screens, sample.point);
         let d = &screens[source];
         let p = (sample.point - d.origin()) / d.scale;
@@ -236,15 +289,15 @@ impl Runtime {
         fallback: bool,
     ) -> (Pose, Bounds) {
         let now = now.max(self.last);
-        if let Some(last) = samples.last_mut() {
+        if let Some(last) = samples.iter_mut().rev().find(|e| e.kind & SYSTEM == 0) {
             if last.kind == MOTION && self.player.pos.follows() && last.point.fract() == Pt::ZERO {
                 last.point = cursor
             }
         } else if fallback && self.point != cursor {
             self.accept(screens, Sample::motion(cursor, self.buttons, now), now)
         }
-        // Input monitors and the render loop have independent epochs. Recover
-        // relative order only within this batch, never rewind past a shown frame.
+        // Align the latest sample with this simulation frame. Preserve relative
+        // timing within a batch, never rewind the visible character for late input.
         let end = samples.last().map_or(0., |e| e.stamp);
         let mut t = self.last;
         let mut motion = f64::NEG_INFINITY;
@@ -266,7 +319,7 @@ impl Runtime {
         self.last = now;
         let pose = self.player.frame(now);
         let screen = &screens[self.screen];
-        let mut bounds = screen.bounds(self.player.center, self.player.size);
+        let mut bounds = screen.bounds(self.player.center, self.display_size);
         if self.player.elastic() {
             // The window still moves in whole physical pixels, but its
             // transparent surface can carry the fractional remainder.
@@ -326,12 +379,17 @@ pub struct Stage {
     pub asset: Asset,
     pub animator: Animator,
     pub run: Option<Runtime>,
+    pub seed: Option<u32>,
+    pub trace: bool,
+    pub prop: crate::prop::Prop,
+    zoom: f64,
+    fade: f64,
     samples: Vec<Sample>,
     cursor: Pt,
     last_input: f64,
     active: f64,
     due: f64,
-    previous: Option<(usize, f64)>,
+    cues: crate::audio::Cues,
     covered: bool,
     dirty: bool,
 }
@@ -342,30 +400,49 @@ impl Stage {
             asset,
             animator,
             run: None,
+            seed: None,
+            trace: false,
+            prop: Default::default(),
+            zoom: 1.,
+            fade: 1.,
             samples: Vec::new(),
             cursor: Pt::NAN,
             last_input: f64::NEG_INFINITY,
             active: f64::NEG_INFINITY,
             due: f64::NEG_INFINITY,
-            previous: None,
+            cues: Default::default(),
             covered: false,
             dirty: false,
         }
     }
+    pub fn toggle_prop(&mut self) {
+        if self.asset.work().get("prop").is_some() {
+            self.prop.show(!self.prop.shown());
+        }
+    }
     pub fn rebase(&mut self) {
+        self.prop.show(false);
+        self.zoom = 1.;
+        self.fade = 1.;
         self.run = None;
-        self.previous = None;
+        self.cues.clear();
         self.animator.clear();
         self.cursor = Pt::NAN;
         self.due = f64::NEG_INFINITY;
+    }
+    pub fn covered(&self) -> bool {
+        self.covered
     }
     pub fn cover(&mut self, on: bool) {
         if self.covered == on {
             return;
         }
         self.covered = on;
+        if on {
+            self.prop.show(false);
+        }
         self.dirty = true;
-        self.previous = None;
+        self.cues.clear();
         self.due = f64::NEG_INFINITY;
     }
     pub fn tick(
@@ -388,7 +465,15 @@ impl Stage {
         let moved = cursor != self.cursor;
         self.cursor = cursor;
         if self.run.is_none() {
-            self.run = Some(Runtime::new(layout, &self.asset, prefs, cursor, now)?);
+            self.run = Some(Runtime::seeded(
+                layout,
+                &self.asset,
+                prefs,
+                cursor,
+                now,
+                self.seed,
+                self.trace,
+            )?);
         }
         self.samples.clear();
         if self.dirty {
@@ -406,7 +491,9 @@ impl Stage {
                     self.samples.push(Sample { kind: 0, ..sample });
                 }
                 self.samples.push(sample);
-                self.last_input = now;
+                if sample.kind & SYSTEM == 0 {
+                    self.last_input = now;
+                }
             }
         }
         let active = moved || !self.samples.is_empty();
@@ -414,6 +501,37 @@ impl Stage {
             self.active = now
         }
         let run = self.run.as_mut().unwrap();
+        let w = self.asset.work();
+        run.player.prop = self
+            .prop
+            .advance(w, layout, cursor, &self.samples, now, self.seed);
+        let ctx = &w["motion"]["context"];
+        let dt = crate::motion::interval(((now - run.last) * 0.001).clamp(0., 1.));
+        let approach = |value: f64, goal: f64, rate: f64| {
+            if rate == 0. {
+                goal
+            } else {
+                // Snapping the last fraction of a pixel also stops the
+                // direction leash. Keep the continuous response as authored.
+                value + (goal - value) * (1. - (-rate * dt).exp())
+            }
+        };
+        self.zoom = approach(
+            self.zoom,
+            if context == 2 {
+                ctx.num("menuScale", 0.55)
+            } else {
+                1.
+            },
+            ctx.num("menuResponse", 0.),
+        );
+        let target = match context {
+            1 => ctx.num("typingOpacity", 0.12),
+            2 => ctx.num("menuOpacity", 0.28),
+            _ => 1.,
+        };
+        self.fade = approach(self.fade, target, ctx.num("fadeResponse", 0.));
+        run.player.resize(run.display_size, self.zoom);
         let (pose, bounds) = run.frame(
             layout,
             cursor,
@@ -422,17 +540,16 @@ impl Stage {
             self.covered || now - self.last_input > 50.,
         );
         let top = pose.top();
-        let change = self.previous != Some((top.clip, top.started));
-        let mut audio = None;
-        if !self.covered && change {
-            self.previous = Some((top.clip, top.started));
-            let sound = &self.asset.work["clipOptions"][&self.asset.model.names[top.clip]]["sound"];
-            audio = Some(audio::chime(
-                sound,
+        let (change, audio) = if self.covered {
+            (false, None)
+        } else {
+            self.cues.observe(
+                &self.asset,
+                pose,
+                now,
                 if context == 0 { prefs.volume } else { 0 },
-                now - top.started,
-            ));
-        }
+            )
+        };
         // Preserve the phase of the display clock across early timer wakes.
         // One-shot reactions can draw immediately between scheduled frames.
         let scheduled = frame_due(self.due, now);
@@ -443,23 +560,24 @@ impl Stage {
             }
             self.animator
                 .animate(&self.asset.model, &self.asset.layers, pose, now);
+            self.animator.project(
+                &self.asset.model,
+                pose,
+                &self.asset.anchors,
+                &mut run.player.anchors,
+            );
         }
         let resting = if self.covered {
             !active
         } else {
             now - self.active >= 2000.
+                && !self.prop.moving()
+                && (self.fade - target).abs() < 0.001
                 && top.looping
-                && matches!(
-                    run.player.program.rules[top.rule].id.as_str(),
-                    "idle" | "inactive"
-                )
+                && pose.layers.iter().all(Option::is_none)
+                && run.player.program.rules[top.rule].rest
         };
-        let opacity = f32::from(prefs.opacity) / 100.
-            * match context {
-                1 => 0.12,
-                2 => 0.28,
-                _ => 1.,
-            };
+        let opacity = f32::from(prefs.opacity) / 100. * self.fade as f32;
         Ok(Frame {
             pose,
             bounds,
@@ -467,7 +585,7 @@ impl Stage {
             rest: prefs.save_energy && resting,
             audio,
             opacity,
-            zoom: if context == 2 { 0.55 } else { 1. },
+            zoom: self.zoom as f32,
         })
     }
 }

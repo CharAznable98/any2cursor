@@ -1,6 +1,8 @@
 #define UNICODE
 #include "win-view.h"
 #include "win-input.h"
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -23,16 +25,107 @@ bool recently_typing(void){
     return hint;
 }
 
+// Only the output level is sampled. COM calls run off the timer thread and
+// the device is released on pause, switch or unplug. No input endpoint opens.
+static volatile LONG volumeWanted,volumeRunning,level=-1;
+static DWORD WINAPI read_volume(void *){
+    const HRESULT init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    if(SUCCEEDED(init)){
+        IMMDeviceEnumerator *devices=nullptr;
+        IAudioEndpointVolume *out=nullptr;
+        unsigned reads=0;
+        while(InterlockedCompareExchange(&volumeWanted,0,0)){
+            if(!devices)CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,
+                                         __uuidof(IMMDeviceEnumerator),(void**)&devices);
+            if(!out&&devices){
+                IMMDevice *device=nullptr;
+                if(SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender,eMultimedia,&device))){
+                    device->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_INPROC_SERVER,nullptr,(void**)&out);
+                    device->Release();
+                }
+            }
+            float v=0;BOOL mute=FALSE;
+            bool ok=out&&SUCCEEDED(out->GetMasterVolumeLevelScalar(&v))&&v>=0&&v<=1;
+            if(ok&&SUCCEEDED(out->GetMute(&mute))&&mute)v=0;
+            InterlockedExchange(&level,ok?(LONG)(v*1000000+0.5f):-1);
+            if(out&&(!ok||(++reads%12)==0)){out->Release();out=nullptr;}
+            Sleep(ok?80:600);
+        }
+        if(out)out->Release();
+        if(devices)devices->Release();
+        CoUninitialize();
+    }
+    InterlockedExchange(&level,-1);
+    InterlockedExchange(&volumeRunning,0);
+    return 0;
+}
+static LONG sentLevel=-1;
+static int sentBusy=-1;
+static DWORD lastTyped;
+static void reset_signals(){
+    InterlockedExchange(&volumeWanted,0);
+    sentLevel=sentBusy=-1;
+    lastTyped=GetTickCount();
+}
+static void signals(char *packet,size_t capacity,size_t &pos,double at){
+    static unsigned generation;
+    if(generation!=signal_generation()){
+        generation=signal_generation();
+        sentBusy=sentLevel=-1;
+        LASTINPUTINFO li={sizeof li,0};
+        lastTyped=GetLastInputInfo(&li)?li.dwTime:GetTickCount();
+    }
+    unsigned policy=actor_policy();
+    auto append=[&](const char *kind,double value){
+        if(pos+128>capacity)return;
+        int n=snprintf(packet+pos,capacity-pos,"%s 0 0 0 %.6f %.3f\n",kind,value,at);
+        if(n>0&&(size_t)n<capacity-pos)pos+=(size_t)n;
+    };
+    if(policy&OBSERVE_BUSY){
+        CURSORINFO c={};c.cbSize=sizeof c;
+        if(GetCursorInfo(&c)){
+            int busy=c.hCursor&&(c.hCursor==LoadCursorW(nullptr,IDC_WAIT)||c.hCursor==LoadCursorW(nullptr,IDC_APPSTARTING));
+            if(busy!=sentBusy){sentBusy=busy;append("busy",busy);}
+        }
+    }else sentBusy=-1;
+    if(policy&OBSERVE_TYPING){
+        // LASTINPUTINFO contains a timestamp only. Wait for physical mouse
+        // events to arrive before considering a new timestamp keyboard activity.
+        LASTINPUTINFO in={sizeof in,0};DWORD now=GetTickCount();
+        if(GetLastInputInfo(&in)&&in.dwTime!=lastTyped&&now-in.dwTime>=32){
+            if(typing_hint(now,in.dwTime,lastTyped,mouseAt,overlayAt))append("typing",1);
+            lastTyped=in.dwTime;
+        }
+    }
+    if(policy&OBSERVE_VOLUME){
+        InterlockedExchange(&volumeWanted,1);
+        if(!InterlockedCompareExchange(&volumeRunning,1,0)){
+            HANDLE task=CreateThread(nullptr,0,read_volume,nullptr,0,nullptr);
+            if(task)CloseHandle(task);else InterlockedExchange(&volumeRunning,0);
+        }
+        LONG value=InterlockedCompareExchange(&level,0,0);
+        if(value!=sentLevel){
+            if(value>=0)append(sentLevel<0?"volumeInit":"volume",value/1000000.);
+            sentLevel=value;
+        }
+    }else{
+        InterlockedExchange(&volumeWanted,0);
+        sentLevel=-1;
+    }
+}
+
 static void release(HANDLE &h){if(h){CloseHandle(h);h=nullptr;}}
 static bool write_command(char value){
     DWORD n=0;
-    return commands&&WriteFile(commands,&value,1,&n,nullptr)&&n==1;
+    if(!commands||!WriteFile(commands,&value,1,&n,nullptr)||n!=1)return false;
+    return value!='U'||(WriteFile(commands,cursor_data(),CURSOR_BYTES,&n,nullptr)&&n==CURSOR_BYTES);
 }
 static void restore(){
     SystemParametersInfoW(SPI_SETCURSORS,0,nullptr,0);
     mayOwn=false;
 }
 void stop_input(void){
+    reset_signals();
     write_command('Q');
     release(commands);
     // The helper restores the exact saved handles on Q, EOF or a missed
@@ -60,7 +153,7 @@ static bool open_child(){
     PROCESS_INFORMATION process={};
     STARTUPINFOW si={};
     si.cb=sizeof si;si.dwFlags=STARTF_USESTDHANDLES;
-    if(CreatePipe(&in,&commands,&sa,4096)&&CreatePipe(&samples,&out,&sa,65536)&&
+    if(CreatePipe(&in,&commands,&sa,65536)&&CreatePipe(&samples,&out,&sa,65536)&&
        SetHandleInformation(commands,HANDLE_FLAG_INHERIT,0)&&SetHandleInformation(samples,HANDLE_FLAG_INHERIT,0)){
         si.hStdInput=in;si.hStdOutput=out;si.hStdError=out;
         if(CreateProcessW(executable,args,nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,folder,&si,&process)){
@@ -72,7 +165,7 @@ static bool open_child(){
     return child!=nullptr;
 }
 void start_input(char style){
-    previousInput=overlayAt=mouseAt=GetTickCount();
+    if(!child)previousInput=overlayAt=mouseAt=GetTickCount();
     request=style;
     if(!child&&!open_child()){failure();return;}
     limited=false;
@@ -137,5 +230,6 @@ void pump_input(void){
     const bool events=pos>header;
     if(events||p.x!=prior.x||p.y!=prior.y)mouseAt=GetTickCount();
     prior=p;
-    if(!skip_unchanged(at,p.x,p.y,events))tick_sent(at,packet);
+    signals(packet,sizeof packet,pos,at);
+    if(!skip_unchanged(at,p.x,p.y,pos>header))tick_sent(at,packet);
 }

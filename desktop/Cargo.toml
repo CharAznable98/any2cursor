@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.85"
 publish = false
 license-file = "../LICENSE"
-description = "Native desktop companion player and editor for Windows and macOS"
+description = "Native desktop companion player for Windows and macOS"
 
 [lib]
 crate-type = ["rlib", "staticlib"]

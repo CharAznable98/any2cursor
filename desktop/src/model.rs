@@ -225,39 +225,47 @@ struct Source<'a> {
     views: Vec<&'a [u8]>,
     access: Vec<Access<'a>>,
 }
+pub(crate) fn container(b: &[u8]) -> Result<(V, &[u8])> {
+    if b.len() > MAX_MODEL
+        || b.len() < 28
+        || &b[..4] != b"glTF"
+        || u32le(b, 4)? != 2
+        || u32le(b, 8)? != b.len()
+        || &b[16..20] != b"JSON"
+    {
+        return Err(BAD.into());
+    }
+    let n = u32le(b, 12)?;
+    if n > 4 * 1024 * 1024
+        || n % 4 != 0
+        || n + 28 > b.len()
+        || &b[n + 24..n + 28] != b"BIN\0"
+        || u32le(b, n + 20)? != b.len() - n - 28
+    {
+        return Err(BAD.into());
+    }
+    let doc = manifest::parse(&b[20..20 + n], 4 * 1024 * 1024, 48)?;
+    let bin = &b[n + 28..];
+    if !safe(&doc)
+        || doc["asset"]["version"] != "2.0"
+        || doc.items("buffers").len() != 1
+        || doc["buffers"][0].get("uri").is_some()
+        || !doc.items("extensionsUsed").is_empty()
+        || !doc.items("extensionsRequired").is_empty()
+        || doc.items("scenes").len() != 1
+        || doc.items("meshes").is_empty()
+    {
+        return Err("需要单场景、无扩展、无外部资源的 GLB 2.0".into());
+    }
+    let length = idx(&doc["buffers"][0]["byteLength"])?;
+    if length > bin.len() || bin.len() - length > 3 || bin.len() % 4 != 0 {
+        return Err(BAD.into());
+    }
+    Ok((doc, bin))
+}
 impl<'a> Source<'a> {
     fn load(b: &'a [u8]) -> Result<Self> {
-        if b.len() > MAX_MODEL
-            || b.len() < 28
-            || &b[..4] != b"glTF"
-            || u32le(b, 4)? != 2
-            || u32le(b, 8)? != b.len()
-            || &b[16..20] != b"JSON"
-        {
-            return Err(BAD.into());
-        }
-        let n = u32le(b, 12)?;
-        if n > 4 * 1024 * 1024
-            || n % 4 != 0
-            || n + 28 > b.len()
-            || &b[n + 24..n + 28] != b"BIN\0"
-            || u32le(b, n + 20)? != b.len() - n - 28
-        {
-            return Err(BAD.into());
-        }
-        let doc = manifest::parse(&b[20..20 + n], 4 * 1024 * 1024, 48)?;
-        let bin = &b[n + 28..];
-        if !safe(&doc)
-            || doc["asset"]["version"] != "2.0"
-            || doc.items("buffers").len() != 1
-            || doc["buffers"][0].get("uri").is_some()
-            || !doc.items("extensionsUsed").is_empty()
-            || !doc.items("extensionsRequired").is_empty()
-            || doc.items("scenes").len() != 1
-            || doc.items("meshes").is_empty()
-        {
-            return Err("需要单场景、无扩展、无外部资源的 GLB 2.0".into());
-        }
+        let (doc, bin) = container(b)?;
         let length = idx(&doc["buffers"][0]["byteLength"])?;
         if !(1..=64).contains(&doc.items("animations").len()) {
             return Err("请随模型导出 1–64 段动画，至少需要一段待机动作。".into());
@@ -337,7 +345,7 @@ impl<'a> Source<'a> {
         // The mesh validator reads POSITION bounds before checking its index.
         // Preflight every primitive, including meshes outside the default scene.
         use gltf_json::validation::{Checked, Validate};
-        let root = gltf_json::Root::from_slice(&b[20..20 + n]).map_err(|_| BAD)?;
+        let root = gltf_json::Root::from_slice(&b[20..20 + u32le(b, 12)?]).map_err(|_| BAD)?;
         let position = Checked::Valid(gltf_json::mesh::Semantic::Positions);
         for mesh in &root.meshes {
             for part in &mesh.primitives {
@@ -961,9 +969,15 @@ impl Model {
         Ok(model)
     }
     pub fn roots(&self, clip: usize) -> Vec<&str> {
+        self.mask_roots(clip, true)
+    }
+    pub fn node_roots(&self, clip: usize) -> Vec<&str> {
+        self.mask_roots(clip, false)
+    }
+    fn mask_roots(&self, clip: usize, bones: bool) -> Vec<&str> {
         let mut roots = vec![false; self.nodes.len()];
         for ch in &self.clips[clip].channels {
-            if !self.nodes[ch.node].joint || ch.property == Property::Weights {
+            if bones && (!self.nodes[ch.node].joint || ch.property == Property::Weights) {
                 continue;
             }
             let mut node = Some(ch.node);
@@ -980,12 +994,12 @@ impl Model {
             .enumerate()
             .filter(|(i, n)| {
                 roots[*i]
-                    && n.joint
+                    && (!bones || n.joint)
                     && !n.name.is_empty()
                     && self
                         .nodes
                         .iter()
-                        .filter(|k| k.joint && k.name == n.name)
+                        .filter(|k| (!bones || k.joint) && k.name == n.name)
                         .count()
                         == 1
             })
@@ -995,22 +1009,24 @@ impl Model {
     pub fn layers(&self, w: &V) -> Result<Vec<Vec<bool>>> {
         let mut result = Vec::new();
         for (i, name) in self.names.iter().enumerate() {
-            let selected = w["clipOptions"][name].items("bones");
+            let config = &w["clipOptions"][name];
+            let bones = config.get("nodes").is_none();
+            let selected = config.items(if bones { "bones" } else { "nodes" });
             if selected.is_empty() {
                 result.push(vec![]);
                 continue;
             }
-            let valid = self.roots(i);
+            let valid = self.mask_roots(i, bones);
             for id in selected {
                 if !valid.contains(&id.as_str().unwrap_or("")) {
-                    return Err(format!("动作「{name}」没有可用的骨骼分支 {id}"));
+                    return Err(format!("动作「{name}」没有可用的节点或骨骼分支 {id}"));
                 }
             }
             let mut mask = vec![false; self.nodes.len()];
             for &j in &self.order {
                 let n = &self.nodes[j];
                 mask[j] = n.parent.is_some_and(|p| mask[p])
-                    || n.joint && selected.iter().any(|k| *k == n.name);
+                    || (!bones || n.joint) && selected.iter().any(|k| *k == n.name);
             }
             result.push(mask);
         }

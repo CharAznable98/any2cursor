@@ -14,6 +14,7 @@ pub struct Feedback {
     pub turn: f64,
     pub acceleration: f64,
     pub speed: f64,
+    pub volume: f64,
     pub look: Pt,
     pub phase: f64,
     pub time: f64,
@@ -47,6 +48,16 @@ pub(crate) fn ease(rate: f64, dt: f64) -> f64 {
     -(-rate * dt).exp_m1()
 }
 
+// Recover exact frame intervals from timestamps rounded to milliseconds.
+// Jitter beyond representation noise still uses the observed elapsed time.
+pub(crate) fn interval(dt: f64) -> f64 {
+    let rate = dt.recip().round();
+    if rate.is_finite() && (rate * dt - 1.).abs() < 1e-9 {
+        rate.recip()
+    } else {
+        dt
+    }
+}
 /// Exact solution over a frame with a stationary goal. Evaluate both roots
 /// in the overdamped case to avoid growing intermediate hyperbolic functions.
 fn spring(error: Pt, velocity: Pt, rate: f64, damping: f64, dt: f64) -> (Pt, Pt) {
@@ -69,19 +80,61 @@ fn spring(error: Pt, velocity: Pt, rate: f64, damping: f64, dt: f64) -> (Pt, Pt)
     )
 }
 
+/// Absolute angles per side, measured from the camera-facing direction.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Yaw {
+    left: f64,
+    right: f64,
+}
+impl Yaw {
+    fn parse(v: &V) -> Self {
+        let angle = v.as_f64().unwrap_or(0.);
+        Self {
+            left: v.num("left", angle).to_radians(),
+            right: v.num("right", angle).to_radians(),
+        }
+    }
+    pub fn angle(self, ref_yaw: f64) -> f64 {
+        if ref_yaw.is_sign_negative() {
+            -self.left
+        } else {
+            self.right
+        }
+    }
+    fn describe(self) -> V {
+        if self.left == self.right {
+            serde_json::json!(self.left.to_degrees())
+        } else {
+            serde_json::json!({"left":self.left.to_degrees(),"right":self.right.to_degrees()})
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Follow {
     pub trail: bool,
+    limit: bool,
     response: Option<f64>,
+    pointer: f64,
+    rest_enabled: bool,
+    reverse_angle: f64,
+    reverse_target: f64,
+    reverse_mid: f64,
+    front: bool,
     damping: Option<f64>,
     drag: f64,
     leash: f64,
+    leash_reference: Option<f64>,
+    leash_tol: f64,
+    snap: f64,
     depth: f64,
     projection: f64,
     offset: f64,
     initial: f64,
-    rest: f64,
+    rest: Yaw,
     tolerance: f64,
+    rest_frame: bool,
+    radius_frame: bool,
     relax: f64,
     turn_limit: f64,
     turn_rate: f64,
@@ -89,23 +142,48 @@ pub(crate) struct Follow {
     lag_at: f64,
 }
 impl Follow {
+    fn leash_dip(self, size: f64, zoom: f64) -> f64 {
+        // Keep the ratio in source coordinates while zooming. Reordering this
+        // product can flip a strict leash comparison at a stationary pointer.
+        let scale = self
+            .leash_reference
+            .map_or(size, |reference| size / reference);
+        self.leash * (scale * zoom)
+    }
     pub fn parse(w: &V) -> Option<Self> {
         let v = w["motion"].get("follow")?;
+        let trail = v.text("target") == "trail";
         Some(Self {
-            trail: v.text("target") == "trail",
+            trail,
+            limit: match v.text("speedMode") {
+                "limit" => true,
+                "response" => false,
+                _ => v.get("response").is_some(),
+            },
+            pointer: v["pointerYaw"].as_f64().map_or(0.94, f64::to_radians),
+            rest_enabled: v.get("restAfterMs").is_some() || v.get("restYaw").is_some(),
+            reverse_angle: v["reverseAngle"].as_f64().map_or(2.2, f64::to_radians),
+            reverse_target: v.num("reverseTarget", -0.4),
+            reverse_mid: v.num("reverseMid", -0.1),
+            front: v.text("turnPath") != "shortest",
             response: v["response"].as_f64(),
             damping: v["damping"].as_f64(),
             drag: v.num("dragGain", 1.),
-            leash: v.num("leash", 0.065),
+            leash: v["leash"].num("length", v.num("leash", 0.065)),
+            leash_reference: v["leash"]["referenceSize"].as_f64(),
+            leash_tol: v.num("leashTolerance", 1e-8),
+            snap: v.num("snapDistance", 0.03),
             depth: v.num("depth", 0.62),
             projection: v.num("projection", 0.42),
             offset: v.num("offsetY", 0.),
             initial: v.num("initialYaw", 0.).to_radians(),
-            rest: v.num("restYaw", 0.).to_radians(),
+            rest: Yaw::parse(&v["restYaw"]),
             tolerance: v.num("restTolerance", 0.).to_radians(),
+            rest_frame: v["restClock"] == "frame",
+            radius_frame: v["lockRadiusClock"] == "frame",
             relax: v.num("restAfterMs", 350.),
-            turn_limit: v.num("turnRate", 15.),
-            turn_rate: v.num("turnResponse", 18.),
+            turn_limit: v.num("turnRate", if trail { 15. } else { f64::INFINITY }),
+            turn_rate: v.num("turnResponse", if trail { 18. } else { 1000. / 75. }),
             move_at: v.num("moveAt", 0.03),
             lag_at: v.num("lagAt", 0.01),
         })
@@ -115,8 +193,15 @@ impl Follow {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Motion {
     pub follow: Option<Follow>,
+    turn_rate: f64,
+    push_rate: f64,
+    push_limit: f64,
+    pub stride_time: f64,
+    pub mix_run: f64,
+    pub mix_walk: f64,
     pub gaze: f64,
     wanted: f64,
+    quiet: f64,
     marker: Option<Pt>,
     velocity: Pt,
     speed: f64,
@@ -133,6 +218,7 @@ pub(crate) struct Target {
     pub pointer: Pt,
     pub position: Position,
     pub size: f64,
+    pub viewport: Option<(f64, f64)>,
     pub dragging: bool,
     pub quiet_ms: f64,
     pub radius: Option<f64>,
@@ -141,24 +227,93 @@ impl Motion {
     pub fn new(w: &V) -> Self {
         let mut m = Self {
             follow: Follow::parse(w),
+            turn_rate: w["motion"]["feedback"].num("turnResponse", 20.),
+            push_rate: w["motion"]["feedback"].num("accelerationResponse", 9.),
+            push_limit: w["motion"]["feedback"].num("accelerationLimit", 100.),
+            stride_time: w["motion"]["transition"].num("strideMs", 80.),
+            mix_run: w["motion"]["transition"].num("mixRun", 2.),
+            mix_walk: w["motion"]["transition"].num("mixWalk", 1.25),
             ..Self::default()
         };
         m.clear();
         m
     }
+    pub(crate) fn describe(&self, pos: Position, size: f64) -> V {
+        use serde_json::json;
+        let follow=self.follow.and_then(|f| {
+            let Position::Follow{speed,distance,clearance}=pos else{return None};
+            let reach=if f.trail {clearance.map_or(distance,|(r,p)|distance.max(r*size+p))} else {pos.gap(size)};
+            Some(json!({"target":if f.trail{"trail"}else{"radius"},
+                "speedMode":if f.limit{"limit"}else{"response"},
+                "limitDIPPerSecond":f.limit.then_some(speed),"response":f.response.unwrap_or(speed/100.),
+                "reachDIP":reach,"dragGain":f.drag,"damping":f.damping,
+                "turnResponse":f.turn_rate,"turnRate":f.turn_limit,"initialYaw":f.initial.to_degrees(),
+                "lockRadiusClock":if f.radius_frame{"frame"}else{"input"},
+                "restClock":if f.rest_frame{"frame"}else{"input"},"pointerYaw":f.pointer.to_degrees(),"restYaw":f.rest.describe(),"restAfterMs":(f.trail||f.rest_enabled).then_some(f.relax),
+                "restTolerance":f.tolerance.to_degrees(),"moveAt":f.move_at,"lagAt":f.lag_at,
+                "leash":f.leash_reference.map_or_else(||json!(f.leash),|reference|json!({"length":f.leash,"referenceSize":reference})),
+                "leashDIP":f.leash_dip(size,1.),"snapDistance":f.snap,"leashTolerance":f.leash_tol,"depth":f.depth,"projection":f.projection,"offsetY":f.offset,
+                "turnPath":if f.front{"front"}else{"shortest"},"reverseAngle":f.reverse_angle.to_degrees(),
+                "reverseTarget":f.reverse_target,"reverseMid":f.reverse_mid}))
+        });
+        json!({"follow":follow,"gapDIP":pos.gap(size),"feedback":{"turnResponse":self.turn_rate,
+                "accelerationResponse":self.push_rate,"accelerationLimit":self.push_limit},
+                "mixRun":self.mix_run,"mixWalk":self.mix_walk,"strideMs":self.stride_time})
+    }
+    pub fn radius_at_frame(&self) -> bool {
+        self.follow.is_some_and(|f| f.radius_frame)
+    }
     pub fn trail(&self) -> bool {
         self.follow.is_some_and(|f| f.trail)
     }
     pub fn clear(&mut self) {
-        let yaw = self.follow.filter(|f| f.trail).map_or(0., |f| f.initial);
+        let yaw = self.follow.map_or(0., |f| f.initial);
         *self = Self {
             follow: self.follow,
+            turn_rate: self.turn_rate,
+            push_rate: self.push_rate,
+            push_limit: self.push_limit,
+            stride_time: self.stride_time,
+            mix_run: self.mix_run,
+            mix_walk: self.mix_walk,
             gaze: yaw,
             wanted: yaw,
             last_yaw: yaw,
             fresh: true,
             ..Self::default()
         };
+    }
+    pub fn stride_weight(&self, dt: f64) -> f64 {
+        if self.stride_time == 0. {
+            1.
+        } else {
+            ease(1. / self.stride_time, dt)
+        }
+    }
+    pub fn turn_towards(&self, yaw: f64, direction: f64, dt_ms: f64, quiet_ms: f64) -> f64 {
+        let mut goal = self.follow.map_or(0.94, |f| f.pointer) * direction;
+        let mut speed = 1000. / 75.;
+        let mut cap = f64::INFINITY;
+        if let Some(f) = self.follow {
+            speed = f.turn_rate;
+            cap = if dt_ms == 0. {
+                0.
+            } else {
+                dt_ms * 0.001 * f.turn_limit
+            };
+            if f.rest_enabled && quiet_ms > f.relax && direction != 0. {
+                let rest = f.rest.angle(goal);
+                if (goal - rest).abs() > f.tolerance {
+                    goal = rest;
+                }
+            }
+        }
+        let result = yaw + ((goal - yaw) * ease(speed, dt_ms * 0.001)).clamp(-cap, cap);
+        if (goal - result).abs() < 0.002 && (goal - yaw).abs() <= cap {
+            goal
+        } else {
+            result
+        }
     }
     pub fn stop(&mut self) {
         self.velocity = Pt::ZERO;
@@ -167,27 +322,42 @@ impl Motion {
         self.push = 0.;
     }
     pub fn face(&mut self, angle: f64) {
-        self.gaze = angle.copysign(self.gaze);
+        self.gaze = angle;
         self.wanted = self.gaze;
         self.last_yaw = self.gaze;
     }
     fn steer(&mut self, f: Follow, t: &Target, dt: f64) {
+        // A sampled clock advances by the simulation interval (including on
+        // the slower energy-saving timer). Reconstruct a uniform cadence when
+        // timestamps differ only by representation noise.
+        let resting = if f.rest_frame {
+            let step = interval(dt);
+            if self.marker.is_some() && t.quiet_ms < dt * 1000. - 1e-6 {
+                self.quiet = 0.
+            } else {
+                self.quiet += step;
+            }
+            self.quiet > f.relax / 1000.
+        } else {
+            t.quiet_ms > f.relax + 1e-6
+        };
         let v = t.pointer - self.marker.unwrap_or(t.pointer);
-        let reach = f.leash * t.size;
+        let (size, zoom) = t.viewport.unwrap_or((t.size, 1.));
+        let reach = f.leash_dip(size, zoom);
         // Avoid scale-dependent rest jitter at the boundary of the trail.
-        if v.length() > reach + 1e-8 {
+        if v.length() > reach + f.leash_tol {
             self.guided = true;
-            self.marker = Some(t.pointer - v.normalize_or_zero() * reach);
+            self.marker = Some(t.pointer - v / v.length() * reach);
             self.wanted = v.x.atan2(v.y / f.depth);
         } else {
             self.marker.get_or_insert(t.pointer);
-            if t.quiet_ms > f.relax + 1e-6
+            if resting
                 && !t.dragging
                 && !self.detained
                 && t.radius.is_none()
-                && (!self.guided || (self.wanted.abs() - f.rest).abs() > f.tolerance)
+                && (!self.guided || (self.wanted - f.rest.angle(self.wanted)).abs() > f.tolerance)
             {
-                self.wanted = f.rest.copysign(self.wanted);
+                self.wanted = f.rest.angle(self.wanted);
             }
         }
         self.detained = t.radius.is_some();
@@ -197,7 +367,11 @@ impl Motion {
         let mut delta = wrap(self.wanted - self.gaze);
         // On a large reversal prefer going past the front, except for a
         // destination clearly pointing away from the viewer.
-        if delta.abs() > 2.2 && self.wanted.cos() > -0.4 && (self.gaze + delta * 0.5).cos() < -0.1 {
+        if f.front
+            && delta.abs() > f.reverse_angle
+            && self.wanted.cos() > f.reverse_target
+            && (self.gaze + delta * 0.5).cos() < f.reverse_mid
+        {
             delta -= TAU.copysign(delta);
         }
         let cap = dt * f.turn_limit;
@@ -233,23 +407,21 @@ impl Motion {
         if dt <= 0. {
             return Pt::ZERO;
         }
-        // Without a response override the speed control describes the
-        // approach speed at a 100 DIP error. With it, speed is a hard cap.
+        // Legacy works derive a response at 100 DIP, and only cap an explicit
+        // response. speedMode can choose either interpretation independently.
         let rate = f.response.unwrap_or(speed / 100.) * if t.dragging { f.drag } else { 1. };
         let (mut step, mut velocity) = match f.damping {
             Some(z) => spring(error, self.velocity, rate, z, dt),
             None => (error * ease(rate, dt), Pt::ZERO),
         };
-        if f.response.is_some() {
+        if f.limit {
             step = step.clamp_length_max(speed * dt);
             velocity = velocity.clamp_length_max(speed);
         }
         // Entering a radius must not push a character away from a click.
         // A leash with no slack is free to overshoot.
         if !f.trail || t.radius.is_some() {
-            if (len < 0.03 && (f.response.is_none() || len <= speed * dt))
-                || step.dot(error) >= len * len
-            {
+            if (len < f.snap && (!f.limit || len <= speed * dt)) || step.dot(error) >= len * len {
                 step = error;
                 velocity = Pt::ZERO;
             } else if step.dot(error) < 0. && len < speed * dt {
@@ -271,15 +443,17 @@ impl Motion {
         view: Camera,
     ) -> Feedback {
         if dt > 0. {
-            let delta = (speed - self.speed) * ease(9., dt);
+            let delta = (speed - self.speed) * ease(self.push_rate, dt);
             self.speed += delta;
-            self.push = (delta / dt).clamp(-100., 100.);
-            self.turning += (wrap(yaw - self.last_yaw) / dt - self.turning) * ease(20., dt);
+            self.push = (delta / dt).clamp(-self.push_limit, self.push_limit);
+            self.turning +=
+                (wrap(yaw - self.last_yaw) / dt - self.turning) * ease(self.turn_rate, dt);
             self.clock += dt;
         }
         self.last_yaw = yaw;
         Feedback {
             turn: self.turning,
+            volume: 0.,
             acceleration: self.push,
             speed,
             look,
@@ -299,6 +473,7 @@ pub(crate) struct Shake {
     start: f64,
     travel: f64,
     strokes: VecDeque<(f64, f64)>,
+    elapsed: f64,
     next: f64,
 }
 impl Shake {
@@ -309,6 +484,7 @@ impl Shake {
             start: 0.,
             travel: 0.,
             strokes: VecDeque::new(),
+            elapsed: 0.,
             next: f64::NEG_INFINITY,
         }
     }
@@ -316,10 +492,20 @@ impl Shake {
         self.previous = None;
         self.travel = 0.;
         self.strokes.clear();
+        self.elapsed = 0.;
         self.next = f64::NEG_INFINITY;
     }
     pub fn sample(&mut self, now: f64, p: Pt, dt: f64, held: bool) -> u64 {
         let c = &self.cfg;
+        let frame = c["clock"] == "frame";
+        let (now, dt) = if frame {
+            let step = interval(dt * 0.001);
+            self.elapsed += step;
+            self.next -= step;
+            (self.elapsed * 1000., step * 1000.)
+        } else {
+            (now, dt)
+        };
         let pos = if c.text("axis") == "y" { p.y } else { p.x };
         let dx = pos - self.previous.replace(pos).unwrap_or(pos);
         if self.travel * dx < 0. {
@@ -341,11 +527,21 @@ impl Shake {
         while self.strokes.front().is_some_and(|s| s.0 < cutoff) {
             self.strokes.pop_front();
         }
-        if held || now < self.next || self.strokes.len() < c.num("count", 5.) as usize {
+        let cooling = if frame {
+            self.next > 0.
+        } else {
+            now < self.next
+        };
+        if held || cooling || self.strokes.len() < c.num("count", 5.) as usize {
             return 0;
         }
         let mean = self.strokes.iter().map(|x| x.1).sum::<f64>() / self.strokes.len() as f64;
-        self.next = now + c.num("cooldownMs", 3000.);
+        let cooldown = c.num("cooldownMs", 3000.);
+        self.next = if frame {
+            cooldown / 1000.
+        } else {
+            now + cooldown
+        };
         self.strokes.clear();
         if mean > c.num("fastSpeed", 1100.) {
             STRONG
@@ -363,31 +559,59 @@ pub(crate) enum Clock {
     Stride,
     Wheel,
     Step,
+    Frame,
 }
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ClipMotion {
     pub clock: Clock,
     pub hold: Option<f64>,
+    pub loop_from: f64,
     pub lock: Option<f64>,
-    pub yaw: Option<f64>,
+    pub yaw: Option<Yaw>,
     wheel_base: f64,
     wheel_gain: f64,
     wheel_limit: f64,
 }
 impl ClipMotion {
+    pub(crate) fn validate(v: &V, name: &str, duration: f64) -> crate::Result<()> {
+        for (field, reason) in [
+            ("holdAtMs", "按住时间点"),
+            ("loopFromMs", "循环起点"),
+            ("reenterMs", "重入时间点"),
+        ] {
+            if v.num(field, 0.) >= duration {
+                return Err(format!(
+                    "/motion/clips/{}/{field} · {reason}应在片段结束前",
+                    crate::manifest::pointer(name)
+                ));
+            }
+        }
+        if v["holdAtMs"]
+            .as_f64()
+            .is_some_and(|t| v.num("reenterMs", 0.) > t)
+        {
+            return Err(format!(
+                "/motion/clips/{}/reenterMs · 不能晚于按住时间点",
+                crate::manifest::pointer(name)
+            ));
+        }
+        Ok(())
+    }
     pub fn parse(v: &V) -> Self {
         Self {
             clock: match v.text("clock") {
                 "time" => Clock::Time,
                 "step" => Clock::Step,
+                "frame" => Clock::Frame,
                 "stride" => Clock::Stride,
                 "wheel" => Clock::Wheel,
                 _ => Clock::Clip,
             },
             hold: v["holdAtMs"].as_f64(),
+            loop_from: v.num("loopFromMs", 0.),
             lock: v["lockRadius"].as_f64(),
-            yaw: v["entryYaw"].as_f64().map(f64::to_radians),
+            yaw: v.get("entryYaw").map(Yaw::parse),
             wheel_base: v.num("wheelBase", 4.),
             wheel_gain: v.num("wheelGain", 1.),
             wheel_limit: v.num("wheelLimit", 16.),
@@ -409,12 +633,23 @@ pub(crate) struct Cadence {
     pub phase: f64,
     pub hz: f64,
     range: [f64; 4],
+    limits: Option<[f64; 2]>,
 }
 impl Cadence {
-    pub fn new(w: &V, program: &Program) -> Option<Self> {
+    pub fn new(w: &V, program: &Program, durations: &[f64]) -> Option<Self> {
         let g = w["motion"].get("gait")?;
+        let rule = program.rules.iter().position(|r| r.id == g.text("rule"))?;
+        let r = &program.rules[rule];
         Some(Self {
-            rule: program.rules.iter().position(|r| r.id == g.text("rule"))?,
+            rule,
+            limits: if g["useRateLimits"] == true {
+                Some([
+                    1000. / durations[r.stride?.walk?],
+                    1000. / durations[r.clip?],
+                ])
+            } else {
+                None
+            },
             running: false,
             phase: 0.,
             hz: 0.,
@@ -435,6 +670,10 @@ impl Cadence {
             (stride.step, 0)
         };
         self.hz = (speed / length).clamp(self.range[i], self.range[i + 1]);
+        if let Some(cycles) = self.limits {
+            let hz = cycles[i / 2];
+            self.hz = self.hz.clamp(stride.min * hz, stride.max * hz);
+        }
         self.phase = (self.phase + dt * self.hz).fract();
     }
 }
@@ -478,6 +717,7 @@ mod tests {
                 clearance: None,
             },
             size: 120.,
+            viewport: None,
             dragging: false,
             quiet_ms: 0.,
             radius: None,

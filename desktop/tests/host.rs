@@ -67,9 +67,11 @@ fn input_batch_does_not_move_clicks() {
 #[test]
 fn pinned_screen_and_silent_panel() {
     let a = asset();
-    let mut w = a.work.clone();
+    let mut w = a.work().clone();
     w["position"] = json!({"mode":"fixed","x":0.5,"y":0.5});
-    let mut s = Stage::new(a.edited(w).unwrap());
+    let mut s = Stage::new(
+        Asset::load(a.bytes.as_ref().clone(), &serde_json::to_vec(&w).unwrap()).unwrap(),
+    );
     let p = Prefs {
         screen: "-1".into(),
         volume: 50,
@@ -95,9 +97,9 @@ fn pinned_screen_and_silent_panel() {
 #[test]
 fn orbit_and_rearm() {
     let a = asset();
-    let mut w = a.work.clone();
+    let mut w = a.work().clone();
     w["position"] = json!({"mode":"fixed","x":0.5,"y":0.5});
-    let a = a.edited(w).unwrap();
+    let a = Asset::load(a.bytes.as_ref().clone(), &serde_json::to_vec(&w).unwrap()).unwrap();
     let d = displays();
     let center = Pt::new(960., 540.);
     let p = center + Pt::new(72., 0.);
@@ -262,7 +264,7 @@ fn burst_motion_preserves_button_order_and_precision() {
 /// step also catches aliasing when the panel is playing its idle preview.
 #[test]
 fn kotone_fabric_is_stable_during_slow_motion() {
-    use any2cursor::{animation::Animator, editor::Preview, render::Raster};
+    use any2cursor::{animation::Animator, preview::Preview, render::Raster};
     let a = asset();
     let mut raster = Raster::default();
     for name in ["doze", "idle"] {
@@ -321,7 +323,8 @@ fn midnight_mouse_buttons_wheel_and_rest() {
     let mut stage = Stage::new(cat.clone());
     let mut step = |frame, sample: &str| {
         let t = f64::from(frame) * 1000. / 60.;
-        let packet = format!("700 500\n{sample}");
+        let x = sample.split_whitespace().nth(1).unwrap_or("700");
+        let packet = format!("{x} 500\n{sample}");
         stage
             .tick(&screens, &prefs, 0, t, &packet)
             .unwrap()
@@ -351,19 +354,62 @@ fn midnight_mouse_buttons_wheel_and_rest() {
         cat.model.names[step(180, "wheel 700 500 0 1 0").clip],
         "roll"
     );
-    for (delta, clip) in [
-        (21, "idle"),
-        (361, "sit"),
-        (841, "stretch"),
-        (980, "sit"),
-        (2401, "sleep"),
-    ] {
-        assert_eq!(cat.model.names[step(180 + delta, "").clip], clip);
+    assert_eq!(cat.model.names[step(201, "").clip], "idle");
+    assert_eq!(cat.model.names[step(541, "").clip], "sit");
+    // A real input resets the quiet window. The first window after
+    // launch is fixed, subsequent delays and durations come from the work.
+    let mut at = 180 + 10 * 60;
+    let first = loop {
+        let pose = step(at, "");
+        let clip = &cat.model.names[pose.clip];
+        if matches!(
+            clip.as_str(),
+            "play" | "playMouse" | "playFeather" | "playFish"
+        ) {
+            break pose.clip;
+        }
+        assert_eq!(clip, "sit");
+        assert!(at < 180 + 14 * 60);
+        at += 6;
+    };
+    let start = at;
+    assert!((11 * 60..=14 * 60).contains(&(start - 180)));
+    loop {
+        at += 6;
+        let pose = step(at, "");
+        if pose.clip != first {
+            assert_eq!(cat.model.names[pose.clip], "sit", "put the toy away");
+            assert_eq!(
+                cat.model.names[step(at + 1, "").clip],
+                "stretch",
+                "pending stretch plays on the next frame"
+            );
+            break;
+        }
+        assert!(at - start < 20 * 60);
     }
+    assert!((14 * 60..=20 * 60).contains(&(at - start)));
+    for t in (at + 6..=at + 90).step_by(6) {
+        step(t, "");
+    }
+    assert_eq!(cat.model.names[step(at + 96, "").clip], "sit");
+    assert_eq!(cat.model.names[step(4981, "").clip], "sleep");
     assert_eq!(
-        cat.model.names[step(2600, "motion 701 500 0 0 0").clip],
+        cat.model.names[step(5205, "motion 700.2 500 0 0 0").clip],
+        "sleep"
+    );
+    assert_eq!(
+        cat.model.names[step(5210, "motion 701 500 0 0 0").clip],
         "wake"
     );
+    step(5300, "");
+    assert_eq!(cat.model.names[step(10100, "").clip], "sleep");
+    // The first wheel impulse wins over the simultaneous wake pulse.
+    assert_eq!(
+        cat.model.names[step(10350, "wheel 701 500 0 1 0").clip],
+        "roll"
+    );
+    assert_eq!(cat.model.names[step(10380, "").clip], "idle");
 }
 
 #[test]
@@ -391,5 +437,46 @@ fn midnight_shake_intensity() {
             }
         }
         assert!(seen, "missing {expected}");
+    }
+}
+
+#[test]
+fn midnight_skips_expired_play_windows_and_uses_the_new_step_to_wake() {
+    let cat =
+        Asset::import(&[PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/midnight")])
+            .unwrap();
+    let screens = displays();
+    let prefs = Prefs {
+        size: 185,
+        ..Prefs::default()
+    };
+    for (at, x, y, extra, first, next) in [
+        (81000., 704, 500, "", "walk", "walk"),
+        (81000., 699, 500, "", "wake", "wake"),
+        (82000., 701, 500, "\nbusy 0 0 0 1 0", "loading", "loading"),
+        (84000., 660, 550, "", "wake", "run"),
+    ] {
+        let mut stage = Stage::new(cat.clone());
+        let mut step = |t, x, y, events: &str| {
+            let packet = format!("{x} {y}\n{events}");
+            let pose = stage.tick(&screens, &prefs, 0, t, &packet).unwrap().pose;
+            cat.model.names[pose.top().clip].as_str()
+        };
+        for i in 0..120 {
+            step(f64::from(i) * 1000. / 60., 700, 500, "");
+        }
+        assert_eq!(step(5000., 700, 500, "busy 0 0 0 1 0"), "loading");
+        assert_eq!(step(13000., 700, 500, ""), "loading");
+        assert_eq!(step(45000., 700, 500, "busy 0 0 0 0 0"), "sit");
+        assert_eq!(step(45017., 700, 500, ""), "stretch");
+        assert_eq!(step(47000., 700, 500, ""), "sit");
+        step(47200., 700, 500, "busy 0 0 0 1 0");
+        assert_eq!(step(80100., 700, 500, "busy 0 0 0 0 0"), "sleep");
+        assert_eq!(step(at - 1000. / 60., 700, 500, ""), "sleep");
+        assert_eq!(
+            step(at, x, y, &format!("motion {x} {y} 0 0 0{extra}")),
+            first
+        );
+        assert_eq!(step(at + 1000. / 60., x, y, ""), next);
     }
 }

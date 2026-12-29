@@ -1,4 +1,4 @@
-/** Host-side example. The editor and the host consume the same model clip names. */
+/** Host-side example. The manifest and the host use the same model clip names. */
 import {createSession,parseManifest} from './dist/engine/any2cursor.mjs'
 import type {Display,Input,Model,Surface,Work} from './dist/engine/any2cursor.mjs'
 

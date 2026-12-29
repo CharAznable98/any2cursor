@@ -92,3 +92,139 @@ test('a step across the hold marker stays at the authored pose until release',()
     assert.equal(p.tick(time(120)+650).clip,'idle');
   }
 });
+
+test('the first sample resolves concurrent entries by policy and later input uses activePriority',()=>{
+  for(const frame of [true,false])for(const reversed of [true,false]){
+    const w=sample();
+    w.recognition={entryPriorityUntil:frame?'frame':'event'};
+    Object.assign(w.events,{volumeChanged:'voice',rightDown:'other'});
+    w.eventOptions={leftDown:{priority:40,activePriority:20},
+      rightDown:{priority:40,activePriority:20,order:-1},volumeChanged:{priority:30,activePriority:20}};
+    const p=createPlayer(w,new Map([...clipTimes,['voice',700],['other',500]]));
+    const inputs=['leftDown','rightDown','volume'];
+    if(reversed)inputs.reverse();
+    inputs.forEach((kind,i)=>p.input(kind,10+i,{buttons:3,value:.3}));
+    assert.equal(p.tick(16).clip,frame||reversed?'jump':'voice');
+    p.input('volume',20,{value:.9});
+    assert.equal(p.tick(32).clip,'voice');
+  }
+});
+test('a scroll pulse can promote a continuing clip without resurrecting a missed entry',()=>{
+  const w=sample();
+  w.recognition={wheelGapMs:200};
+  w.rules=[{id:'spin',clip:'roll',when:{any:[{event:'scrollFrame'},
+    {all:[{event:'scrolling'},{playing:'roll'}]}]},play:'loop',priority:7}];
+  const p=createPlayer(w,new Map([...clipTimes,['roll',500]]));
+  p.input('leftDown',1,{buttons:1});p.input('leftUp',20,{buttons:0});
+  p.input('wheel',600,{wheelY:-2});
+  assert.equal(p.tick(618).clip,'jump');
+  assert.equal(p.tick(700).clip,'idle');
+  p.input('wheel',760,{wheelY:2});
+  assert.equal(p.tick(770).clip,'roll');
+  assert.equal(p.tick(959).clip,'roll');
+  assert.equal(p.tick(960).clip,'idle');
+});
+test('impulse references, scale ranges and channels are checked by the author contract',()=>{
+  const w=sample();
+  const spring={nodes:['item'],channels:['scale'],response:8,damping:1,scaleRange:[.5,1.5]};
+  w.motion.springs=[spring];
+  spring.impulses=[{from:['idle'],to:['jump'],scale:[1,-1,1]}];
+  assert.doesNotThrow(()=>bind(w));
+  for(const change of [{to:['missing'],scale:[0,1,0]},{translate:[0,1,0]},{}]){
+    spring.impulses=[change];
+    assert.throws(()=>bind(w));
+  }
+  delete spring.impulses;
+  spring.scaleRange=[1.5,.5];
+  assert.throws(()=>bind(w),{code:'RULE'});
+});
+
+test('a sampled idle clock and protected buttons are independent of quiet time',()=>{
+  for(const [blocked,want] of [[[],'rest'],[['right'],'idle'],[['middle'],'rest']]){
+    const w=sample();
+    w.events={idle:'idle',inactive:'rest'};
+    w.motion={follow:{target:'trail',leash:{length:12,referenceSize:185}}};
+    w.recognition={idleClock:'frame',idleResetOn:['press'],inactiveAfterMs:250,inactiveBlockedBy:blocked};
+    const times=new Map([['idle',600],['rest',900]]);
+    assert.deepEqual(bindWork(w,[...times.keys()]),w);
+    const p=createPlayer(w,times);
+    p.input('rightDown',100,{buttons:2});
+    assert.equal(p.tick(150).clip,'idle');
+    p.input('typing',180);
+    assert.equal(p.tick(350).clip,'idle');
+    assert.equal(p.inspect().metrics.idleMs,250);
+    assert.ok(Math.abs(p.inspect().metrics.quietMs-170)<1e-9);
+    assert.equal(p.tick(360).clip,want);
+    p.input('rightUp',370,{buttons:0});
+    assert.equal(p.tick(370).clip,'rest');
+    p.input('cancel',410);
+    assert.equal(p.tick(500).clip,'idle');
+    assert.equal(p.inspect().metrics.idleMs,90);
+  }
+});
+
+test('a frame-sampled drag never starts on a release between frames',()=>{
+  for(const held of [false,true]){
+    const w=sample();
+    delete w.motion;
+    w.recognition={dragClock:'frame',dragMode:'always',entryPriorityUntil:'frame'};
+    Object.assign(w.events,{drag:'pull',leftClick:'click'});
+    w.eventOptions={drag:{priority:35},leftDown:{priority:40,activePriority:20,cancelOn:[]}};
+    const p=createPlayer(w,new Map([...clipTimes,['pull',500],['click',300]]));
+    p.input('leftDown',1,{point:{x:0,y:0},buttons:1});
+    assert.equal(p.tick(1).clip,'jump');
+    const after={point:{x:20,y:0},buttons:Number(held)};
+    p.input('motion',16,after);
+    if(!held)p.input('leftUp',16,after);
+    assert.equal(p.tick(16).clip,held?'pull':'jump');
+  }
+});
+
+test('radius sampling uses the last visible pose, clears after suspension and honours fractional motion',()=>{
+  const origin={x:0,y:0},point={x:30,y:0};
+  for(const [clock,t,locked] of [['frame',16,true],['input',16,false],['frame',900,false]]){
+    const w=sample();
+    w.position.distance=0;
+    w.motion={follow:{target:'radius',lockRadiusClock:clock},clips:{jump:{clock:'frame',lockRadius:60}}};
+    w.events.rightDown='other';
+    const p=createPlayer(w,new Map([...clipTimes,['other',400]]));
+    p.input('leftDown',1,{point:origin,buttons:1});
+    assert.equal(p.tick(1).clip,'jump');
+    p.input('motion',t,{point,buttons:1});
+    if(t<100)p.input('rightDown',t,{point,buttons:3});
+    const next=p.travel(t,origin,point,undefined,t-1,100);
+    assert.equal(next.x===0,locked);
+    assert.equal(p.tick(t).clip,t<100?'other':'idle');
+    assert.ok(p.travel(t+16,next,point,undefined,16,100).x>0);
+  }
+  for(const [snapDistance,arrived] of [[0,false],[.03,true]]){
+    const w=sample();
+    w.position.distance=0;
+    w.motion={follow:{target:'radius',snapDistance}};
+    const p=createPlayer(w,clipTimes);
+    const {x}=p.travel(16,origin,{x:.02,y:0},undefined,16,100);
+    assert.ok(x>0);
+    assert.equal(Math.abs(x-.02)<1e-9,arrived);
+  }
+});
+
+test('frame rules see the original distance and resulting chase on the same step',()=>{
+  const w=sample();
+  delete w.motion;
+  w.position.distance=0;
+  w.rules=[{id:'resume',when:{all:[{event:'frame'},{playing:'jump'},{event:'chasing'},
+    {metric:'beforeMoveDistance',op:'>=',value:60},{metric:'beforeMoveRadiusRatio',op:'==',value:1.2},
+    {metric:'distance',op:'<',value:60}]},cancelClips:['jump'],setState:'walking'}];
+  const p=createPlayer(w,clipTimes),start={x:100,y:100},point={x:160,y:100};
+  const target={center:start,radius:50};
+  p.input('leftDown',1,{point:start,buttons:1,target});
+  assert.equal(p.tick(1).clip,'jump');
+  p.input('motion',15,{point,buttons:1,target});
+  assert.equal(p.inspect().metrics.beforeMoveDistance,undefined);
+  const center=p.travel(16,start,point,{width:800,height:600},15,100);
+  assert.equal(p.tick(16,{point,target:{center,radius:50}}).clip,'idle');
+  assert.equal(p.inspect().state,'walking');
+  assert.equal(p.inspect().metrics.beforeMoveDistance,60);
+  p.input('typing',17);
+  assert.equal(p.inspect().metrics.beforeMoveRadiusRatio,undefined);
+});

@@ -17,15 +17,15 @@ const player=()=>createPlayer(work.events,durations);
 for(const id of Object.values(works)){
   test(id+' / self-contained model and event names',async()=>{
     const m=JSON.parse(read('examples/'+id+'/manifest.json'));
-    const {names,issues,bones,nodes}=await inspect(read('examples/'+id+'/model.glb'));
+    const {names,issues,bones,nodes,nodeRoots}=await inspect(read('examples/'+id+'/model.glb'));
     assert.equal(issues.numErrors,0);
     assert.equal(issues.truncated,false);
-    assert.equal(names.length,17);
-    assert.equal(m.rules.length,id==='midnight'?6:11);
-    checkLayers(m,bones,nodes);
+    assert.equal(names.length,id==='midnight'?22:17);
+    assert.equal(m.rules.length,id==='midnight'?12:11);
+    checkLayers(m,bones,nodes,nodeRoots);
     assert.ok(Object.keys(m.events).every(id=>events.includes(id)));
     assert.ok(!Object.hasOwn(m,'spec'));
-    assert.equal(Object.keys(m.events).length,7);
+    assert.equal(Object.keys(m.events).length,id==='midnight'?8:7);
     assert.equal(checkWork(m,names,schema),m);
     assert.ok(!m.cursor);
   });
@@ -49,7 +49,7 @@ for(const [code,mutate] of [
   ['RESOURCE',g=>g.images=[{uri:'https://example.invalid/x'}]],
   ['RESOURCE',g=>g.extensionsUsed=['not-supported']],
   ['CLIP',g=>g.animations=[]],
-  ['CLIP',g=>g.animations[0].channels[0].target.node=400],
+  ['CLIP',g=>g.animations[0].channels[0].target.node=g.nodes.length],
   ['LIMIT',g=>g.accessors[0].count=500001]
 ])test(code+' '+String(mutate),()=>{
   const data=structuredClone(gltf);
@@ -93,9 +93,11 @@ test('button impulses win over wheel, stop and wake, then recompute state',()=>{
   p.input('rightDown',130);
   assert.equal(p.tick(130).clip,'rightPaw');
   assert.equal(p.tick(430).event,'idle');
-  assert.equal(p.tick(7000).event,'inactive');
-  p.input('leftDown',7001);
-  assert.equal(p.tick(7001).event,'leftDown');
+  assert.equal(p.tick(7000).event,'idle'); // Held buttons inhibit sleep even without an up binding.
+  p.input('leftUp',7001);p.input('rightUp',7002);
+  assert.equal(p.tick(13502).event,'inactive');
+  p.input('leftDown',13503);
+  assert.equal(p.tick(13503).event,'leftDown');
 });
 test('wake once after 6.5 s inactivity, even when sampling is sparse',()=>{
   const p=player();

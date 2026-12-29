@@ -102,7 +102,7 @@ impl Local {
         } * 0.001) as f32;
         for ch in &clip.channels {
             if let Some(m) = mask {
-                if !m[ch.node] || ch.property == Property::Weights {
+                if !m[ch.node] {
                     continue;
                 }
             }
@@ -111,8 +111,21 @@ impl Local {
     }
 }
 fn smooth(t: f64, span: f64) -> f32 {
+    if span <= 0. {
+        return 1.;
+    }
     let a = (t / span).clamp(0., 1.);
     (a * a * (3. - 2. * a)) as f32
+}
+
+#[derive(Default)]
+struct Layer {
+    last: Option<Track>,
+    removed: Option<usize>,
+    at: f64,
+    span: f64,
+    from: Option<Local>,
+    previous: Option<Local>,
 }
 
 pub struct Animator {
@@ -122,13 +135,12 @@ pub struct Animator {
     other: Local,
     from: Local,
     visible: Local,
-    layer_from: Local,
+    fades: [Layer; 5],
+    // Last outgoing accessory branch, independent of subsequent base blends.
+    exit: Option<(usize, f64, Local)>,
     last: Option<Track>,
     change: f64,
     span: f64,
-    layer: Option<Track>,
-    removed: Option<usize>,
-    layer_at: f64,
     pub world: Vec<Mat4>,
     palettes: Vec<Vec<Mat4>>,
     deformed: Vec<Vec<Vertex>>,
@@ -142,14 +154,12 @@ impl Animator {
             base: rest.clone(),
             other: rest.clone(),
             from: rest.clone(),
-            visible: rest.clone(),
-            layer_from: rest,
+            visible: rest,
+            fades: Default::default(),
+            exit: None,
             last: None,
             change: 0.,
             span: 0.,
-            layer: None,
-            removed: None,
-            layer_at: 0.,
             world: vec![Mat4::IDENTITY; m.nodes.len()],
             palettes: m
                 .skins
@@ -181,14 +191,20 @@ impl Animator {
             rig.clear();
         }
         self.last = None;
-        self.layer = None;
-        self.removed = None;
+        self.fades = Default::default();
+        self.exit = None;
         self.span = 0.;
     }
     pub fn animate(&mut self, m: &Model, layers: &[Vec<bool>], pose: Pose, now: f64) {
         let play = pose.base;
         if pose.motion.reset {
             self.clear();
+        }
+        if let (Some(rig), Some(previous)) = (&self.rig, self.last.filter(|p| p.clip != play.clip))
+        {
+            if rig.plan.shrink[previous.clip].is_some() {
+                self.exit = Some((previous.clip, now, self.base.clone()));
+            }
         }
         if self.last.is_some_and(|p| {
             let synced = p.rule == play.rule && p.phase.is_some() && play.phase.is_some();
@@ -203,7 +219,13 @@ impl Animator {
                 110f64
             })
             .min(m.durations[play.clip] * 0.5);
-            if let Some(ms) = self.rig.as_ref().and_then(|r| r.plan.blend[play.clip]) {
+            if let Some(ms) = self.rig.as_ref().and_then(|r| {
+                r.plan.blend[play.clip].or(if self.last.unwrap().clip == play.clip {
+                    r.plan.restart
+                } else {
+                    r.plan.change
+                })
+            }) {
                 self.span = ms;
             }
         }
@@ -233,6 +255,24 @@ impl Animator {
                 );
             }
         }
+        // Reflect only the selected local transforms. Keep mesh winding
+        // and screen-space effects such as lettering unchanged.
+        let reflect = |local: &mut Local, clip: usize| {
+            if let Some(op) = self
+                .rig
+                .as_ref()
+                .and_then(|r| r.plan.reflect[clip].as_ref())
+                .filter(|op| op.right == (pose.yaw > 0.))
+            {
+                for &id in &op.nodes {
+                    let t = &mut local.trs[id];
+                    t.t.x = -t.t.x;
+                    t.q.y = -t.q.y;
+                    t.q.z = -t.q.z;
+                }
+            }
+        };
+        reflect(&mut self.base, play.clip);
         if let Some((id, mix)) = play.partner.filter(|(_, v)| *v > 0.) {
             self.other.clone_from(&self.rest);
             self.other.sample(
@@ -242,40 +282,102 @@ impl Animator {
                 true,
                 None,
             );
+            reflect(&mut self.other, id);
             self.base.mix(&self.other, mix as f32, None);
         }
         if self.span > 0. && now < self.change + self.span {
             self.base
                 .mix(&self.from, 1. - smooth(now - self.change, self.span), None);
         }
-        // Fade only the outgoing joint subtree. Feet stay bound to their distance clock.
-        if self.layer.map(|p| (p.clip, p.started)) != pose.overlay.map(|p| (p.clip, p.started)) {
-            self.removed = self.layer.map(|p| p.clip);
-            self.layer_from.clone_from(&self.visible);
-            self.layer_at = pose.overlay.map_or(now, |p| p.started);
-            self.layer = pose.overlay;
-        }
+        // Each slot remembers only its own composition. A high layer cannot
+        // leak into the fade of another one, even with overlapping masks.
         self.visible.clone_from(&self.base);
-        let weight = smooth(now - self.layer_at, 100.);
-        if let Some(overlay) = pose.overlay {
-            if let Some(mask) = layers.get(overlay.clip).filter(|m| !m.is_empty()) {
-                self.other.clone_from(&self.base);
-                self.other
-                    .sample(m, overlay.clip, overlay.elapsed, false, Some(mask));
-                self.visible.mix(&self.other, weight, Some(mask));
+        if let (Some(rig), Some((clip, start, snapshot))) = (&self.rig, &self.exit) {
+            if let Some(effect) = &rig.plan.shrink[*clip] {
+                let scale = (-(now - start).max(0.) * effect.response * 0.001).exp() as f32;
+                if play.clip == *clip || scale < 0.004 {
+                    self.exit = None;
+                } else {
+                    // Freeze only the named outgoing branches. Descendants
+                    // inherit the changing scale once from their parent.
+                    self.visible.mix(snapshot, 1., Some(&effect.branch));
+                    for &node in &effect.roots {
+                        self.visible.trs[node].s *= scale;
+                    }
+                }
             }
         }
-        if let Some(i) = self.removed {
-            if weight >= 1. {
-                self.removed = None;
-            } else if let Some(mask) = layers.get(i).filter(|m| !m.is_empty()) {
-                self.visible.mix(&self.layer_from, 1. - weight, Some(mask));
+        let tracks = std::iter::once(pose.overlay).chain(pose.layers);
+        for (layer, track) in self.fades.iter_mut().zip(tracks) {
+            if track.is_none() && layer.last.is_none() && layer.removed.is_none() {
+                continue;
+            }
+            if layer.last.map(|p| (p.clip, p.started)) != track.map(|p| (p.clip, p.started)) {
+                layer.removed = layer.last.map(|p| p.clip);
+                let i = track.map(|p| p.clip).or(layer.removed).unwrap();
+                layer.span = self.rig.as_ref().map_or(100., |r| r.plan.overlay[i]);
+                std::mem::swap(&mut layer.from, &mut layer.previous);
+                layer.at = track.map_or(now, |p| p.started);
+                layer.last = track;
+            }
+            let weight = smooth(now - layer.at, layer.span);
+            if let Some(play) = track {
+                if let Some(mask) = layers.get(play.clip).filter(|m| !m.is_empty()) {
+                    self.other.clone_from(&self.visible);
+                    self.other
+                        .sample(m, play.clip, play.elapsed, false, Some(mask));
+                    if let Some(sync) = self
+                        .rig
+                        .as_ref()
+                        .and_then(|r| r.plan.sync[play.clip].as_ref())
+                    {
+                        if play.elapsed < sync.until {
+                            self.other.sample(
+                                m,
+                                play.clip,
+                                pose.motion.phase * sync.period,
+                                false,
+                                Some(&sync.nodes),
+                            );
+                        }
+                    }
+                    reflect(&mut self.other, play.clip);
+                    self.visible.mix(&self.other, weight, Some(mask));
+                }
+            }
+            if let Some(i) = layer.removed {
+                if weight >= 1. {
+                    layer.removed = None
+                } else if let (Some(from), Some(mask)) =
+                    (&layer.from, layers.get(i).filter(|m| !m.is_empty()))
+                {
+                    self.visible.mix(from, 1. - weight, Some(mask));
+                }
+            }
+            if track.is_some() {
+                if let Some(old) = &mut layer.previous {
+                    old.clone_from(&self.visible)
+                } else {
+                    layer.previous = Some(self.visible.clone())
+                }
             }
         }
         if let Some(rig) = &mut self.rig {
-            rig.apply(pose, &self.visible.trs, now);
+            rig.apply(pose, &self.visible.trs, layers, now);
         }
         self.resolve(m);
+    }
+    /// Last rendered node origins in work-relative screen space (Y down).
+    /// Hit testing uses the identical view, mirror, tilt and animated hierarchy.
+    pub fn project(&self, model: &Model, pose: Pose, nodes: &[usize], dest: &mut [glam::DVec2]) {
+        if nodes.is_empty() {
+            return;
+        }
+        let view = crate::render::View::new(1, 1).transform(model, pose);
+        for (&node, point) in nodes.iter().zip(dest) {
+            let pos = (view * self.world[node]).w_axis;
+            *point = glam::DVec2::new(f64::from(pos.x), -f64::from(pos.y));
+        }
     }
     fn resolve(&mut self, m: &Model) {
         let resolved = self

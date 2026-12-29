@@ -212,6 +212,30 @@ test('a level still true after higher priority playback can recover, missed impu
   assert.equal(p.tick(1201).event,'idle');
   assert.deepEqual(p.inspect().log.map(x=>x.id),['settle','busy']);
 });
+test('new signals do not take over rule IDs from existing works',()=>{
+  for(const id of ['rightClick','frame','typing','animationEnd','propHeld']){
+    const p=player([bind(id,event('leftDown'))]);
+    p.input('leftDown',0,point(0));
+    assert.equal(p.tick(10).event,id);
+  }
+  for(const id of ['rightClick','typing','scroll','idle']){
+    assert.throws(()=>player([bind(id,event('leftDown'))],
+      {events:{idle:'rest',rightClick:'a',typing:'b'}}),{code:'RULE',path:'/rules/0/id'});
+  }
+});
+test('cancelOn observes the drag threshold without requiring a drag animation',()=>{
+  for(const dragClock of ['frame','input'])for(const preset of [true,false]){
+    const opts={cancelOn:['dragStart']};
+    const rules=preset?[]:[bind('lift',event('middleDown'),opts)];
+    const p=player(rules,{recognition:{dragClock,dragButton:'middle',dragDistance:6},
+      ...preset&&{events:{idle:'rest',middleDown:'a'},eventOptions:{middleDown:opts}}});
+    p.input('middleDown',0,point(0));
+    p.input('motion',10,point(5));
+    assert.equal(p.tick(10).event,preset?'middleDown':'lift');
+    p.input('motion',20,point(6));
+    assert.equal(p.tick(20).event,'idle');
+  }
+});
 test('a blocked level that ends while busy is discarded, custom priority survives preset drag',()=>{
   const p=player([
     bind('busy',event('rightDown'),{priority:80,clip:'long'}),
@@ -403,4 +427,38 @@ test('regions combine with hold timers, leave/re-entry and cancel',()=>{
   assert.equal(p.tick(193).event,'pause');
   p.input('cancel',201);
   assert.equal(p.tick(399).event,'idle');
+});
+
+test('a loop that lost its first frame chooses and commits once on first actual entry',()=>{
+  for(const retry of ['active','whileTrue','drop'])for(const delayed of [true,false]){
+    const p=player([bind('waiting',{pressed:delayed?'right':'left'},{
+      priority:5,retry,play:'loop',clip:'b',choices:['long'],setState:'shown'
+    })],{initialState:'start',events:{idle:'rest',leftDown:'a'}});
+    p.input('leftDown',0,point(0));
+    if(delayed)p.input('rightDown',20,point(0));
+    assert.equal(p.tick(33).clip,'a');
+    assert.equal(p.inspect().state,'start');
+    assert.equal(p.tick(111).event,retry==='drop'?'idle':'waiting');
+    assert.equal(p.inspect().state,retry==='drop'?'start':'shown');
+    p.tick(140);
+    assert.equal(p.inspect().log.filter(t=>t.id==='waiting').length,retry==='drop'?0:1);
+  }
+});
+
+test('a blocked timer skips missed windows without queuing another window',()=>{
+  const schedule={clock:'timeMs',blockedBy:['systemBusy'],afterMs:[100,100],durationMs:[80,80],repeatMs:[40,40]};
+  for(const [start,resume,next] of [[70,145,220],[70,800,840],[120,800,840]]){
+    const p=player([bind('occasion',{schedule},{play:'loop'})]);
+    assert.equal(p.tick(0).clip,'rest');
+    if(start>100)assert.equal(p.tick(100).clip,'a');
+    p.input('busy',start,{value:1});
+    for(const t of [start,(start+resume)/2,resume-1])assert.equal(p.tick(t).clip,'rest');
+    p.input('busy',resume,{value:0});
+    assert.equal(p.tick(resume).clip,resume<180?'a':'rest');
+    if(resume<180)assert.equal(p.tick(180).clip,'rest');
+    assert.equal(p.tick(next-1).clip,'rest');
+    assert.equal(p.tick(next).clip,'a');
+  }
+  for(const blockedBy of [['leftClick'],['frame'],['move','move']])
+    assert.throws(()=>player([bind('timer',{schedule:{...schedule,blockedBy}})]),{code:'SCHEMA'});
 });

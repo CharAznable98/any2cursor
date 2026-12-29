@@ -7,6 +7,8 @@
 //! Coordinates use a 4096 x 2160 logical display. No input monitor is installed.
 //! Set A2C_TRACK_NODES to comma-separated node names to export each
 //! displayed joint origin in absolute DIP, for example to measure foot slip.
+#[path = "support/trace.rs"]
+mod trace;
 use any2cursor::{
     host::{Screen, Stage},
     library::{Asset, Prefs},
@@ -33,7 +35,10 @@ struct Record {
     skip_pixels: bool,
 }
 fn run() -> Result<()> {
-    let mut args = env::args_os().skip(1);
+    let mut args = env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|x| x == "--json") {
+        return trace::replay(args.skip(1));
+    }
     let path = PathBuf::from(args.next().ok_or("missing work directory or ZIP")?);
     let size = args
         .next()
@@ -56,6 +61,9 @@ fn run() -> Result<()> {
         return Err("invalid arguments".into());
     }
     let mut stage = Stage::new(Asset::import(&[path])?);
+    if let Ok(seed) = env::var("A2C_REPLAY_SEED") {
+        stage.seed = Some(seed.parse::<u32>().map_err(|_| "invalid seed")?.max(1));
+    }
     let mut probes = Vec::new();
     for name in env::var("A2C_TRACK_NODES")
         .unwrap_or_default()
@@ -98,7 +106,7 @@ fn run() -> Result<()> {
             "t":rec.t,"x":p.center.x,"y":p.center.y,"yaw":p.yaw,
             "clip":stage.asset.model.names[top.clip],"base":stage.asset.model.names[f.pose.base.clip],
             "event":p.program.rules[top.rule].id,"mirror":top.mirror,"phase":f.pose.base.phase,
-            "elapsed":top.elapsed,"redraw":f.draw,"rest":f.rest,"state":p.state,
+            "layers":trace::layers(f.pose,&stage.asset.model.names),"elapsed":top.elapsed,"redraw":f.draw,"rest":f.rest,"state":p.state,
             "pixels":render,"wav":wav.len()
         });
         if !probes.is_empty() && f.draw {
