@@ -292,6 +292,9 @@ impl App {
         } else {
             // Closing the window also releases the worker and its buffers.
             self.preview_queue = None;
+            if self.page == Page::Guide && self.preview.take().is_some() {
+                self.stop_audio();
+            }
         }
         std::mem::take(&mut self.dirty)
     }
@@ -563,7 +566,11 @@ impl App {
             ApplyPrefs => {
                 let rebase = self.lib.index.prefs.screen != self.prefs.screen
                     || self.lib.index.prefs.size != self.prefs.size;
+                let mute = self.lib.index.prefs.volume != 0 && self.prefs.volume == 0;
                 self.lib.prefs(self.prefs.clone())?;
+                if mute {
+                    self.stop_audio();
+                }
                 if rebase {
                     if let Some(s) = &mut self.stage {
                         s.rebase()
@@ -594,6 +601,7 @@ impl App {
                         p.size,
                         p.scale == 1.,
                     )?);
+                    self.stop_audio();
                     self.preview_due = f64::NEG_INFINITY;
                 }
             }

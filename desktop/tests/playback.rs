@@ -210,6 +210,56 @@ fn previews_and_playback_preferences_are_read_only_for_both_works() {
 }
 
 #[test]
+fn preview_and_mute_stop_the_native_sound_buffer() {
+    let dir = Space::new("stop-sound");
+    let mut app = dir.app();
+    finish(&mut app, Action::Files(vec![source("nunu-desktop")]));
+    let wave = app
+        .asset()
+        .unwrap()
+        .model
+        .names
+        .iter()
+        .position(|s| s == "wave")
+        .unwrap();
+    app.action(Action::Set("volume", json!(55)));
+    app.action(Action::ApplyPrefs);
+    app.action(Action::Page(Page::Guide));
+    let mut panel = Panel::default();
+    panel.width = 968;
+    panel.height = 653;
+    show(&mut panel, &mut app);
+    let stopped = |app: &App| app.effects.iter().any(|e| e.op == 10 && e.data.is_empty());
+    for action in [Action::Restart, Action::PreviewRange] {
+        app.effects.clear();
+        app.action(Action::Play(wave));
+        show(&mut panel, &mut app);
+        assert!(app
+            .effects
+            .iter()
+            .any(|e| e.op == 10 && e.data.starts_with(b"RIFF")));
+        app.effects.clear();
+        app.action(action.clone());
+        show(&mut panel, &mut app);
+        assert!(stopped(&app), "{action:?}");
+    }
+    app.action(Action::Play(wave));
+    show(&mut panel, &mut app);
+    app.effects.clear();
+    app.refresh(None);
+    assert!(stopped(&app));
+    app.effects.clear();
+    app.refresh(None);
+    assert!(!stopped(&app));
+    app.action(Action::Page(Page::Home));
+    app.effects.clear();
+    app.action(Action::Set("volume", json!(0)));
+    assert!(!stopped(&app));
+    app.action(Action::ApplyPrefs);
+    assert!(stopped(&app));
+}
+
+#[test]
 fn require_the_supplied_manifest_and_keep_the_previous_work_on_failure() {
     let dir = Space::new("external");
     let mut app = dir.app();

@@ -293,7 +293,13 @@ impl Preview {
     }
     pub fn play(&mut self, clip: usize, now: f64) {
         self.manual = Some(Track::manual(clip, now, false));
+        self.reset_audio();
+    }
+    fn reset_audio(&mut self) {
         self.cues.clear();
+        // Native playback owns its own copy. A silent next clip must still
+        // stop the previous buffer. A new cue can replace this stop request.
+        self.audio = Some(Vec::new());
     }
     pub fn reset_pose(&mut self) {
         self.picture.anchors.clear();
@@ -387,8 +393,7 @@ impl Preview {
         self.player.center = self.start;
         self.pose = self.player.frame(now);
         self.reset_pose();
-        self.cues.clear();
-        self.audio = None;
+        self.reset_audio();
     }
     pub fn leave(&mut self, now: f64) {
         if self.manual.is_none() {
